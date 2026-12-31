@@ -167,6 +167,7 @@
     dashboardLayout: { type: "dashboard", label: "Today screen cards", values: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"] },
   };
   // Validates one value against the schema; returns {ok, value} with the normalized value or {ok:false, error}.
+  const nutritionCore=()=>typeof window!=="undefined"?window.RWNutrition:typeof module==="object"&&module.exports?require("./nutrition-core.js"):null;
   function checkSetting(key, raw) {
     const spec = SETTINGS_SCHEMA[key];
     if (!spec) return { ok: false, error: `“${key}” isn’t a setting Coach can change. Settings: ${Object.keys(SETTINGS_SCHEMA).join(", ")}.` };
@@ -202,6 +203,10 @@
       return { ok: true, value: [...new Set(list)].sort((a, b) => b - a) };
     }
     if (spec.type === "subset") {
+      if(key==="fuelNutrients"){
+        const N=nutritionCore();
+        if(Array.isArray(v)&&v.length<=60&&v.every(x=>spec.values.includes(x)||N?.customNutrientOf(x)))return {ok:true,value:N?N.trackedNutrients(v):spec.values.filter(x=>v.includes(x))};
+      }
       if (!Array.isArray(v) || v.some(x => !spec.values.includes(x))) return { ok: false, error: `${spec.label}: a list from ${spec.values.join(", ")}.` };
       return { ok: true, value: spec.values.filter(x => v.includes(x)) };
     }
@@ -225,7 +230,7 @@
     {
       type: "function",
       name: "beyondrep_read",
-      description: "Read verified user-facing BeyondRep data across arbitrary historical ranges (workout history, exercise career logs, all-time PR records, nutrition diary & multi-week averages, saved meal-plan grocery lists (kind nutrition, args {grocery:true}), hydration & fasting history, restaurant menus, body measurements & recovery check-in history, saved/archived programs & revisions, Coach memories, app help guides, settings, fitness tests, or workout reminders).",
+      description: "Read saved BeyondRep records by kind and date range. Daily recap: kind history, args {calendarDay:true,date:YYYY-MM-DD}. Grocery list: kind nutrition, args {grocery:true}.",
       parameters: {
         type: "object",
         properties: {
@@ -890,7 +895,7 @@
         properties: {
           changes: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: {
             key: { type: "string", enum: Object.keys(SETTINGS_SCHEMA), description: "Setting key." },
-            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; tabs → the full ordered array of up to 4 screen ids shown between Today and More; fuelNutrients → the full array of nutrient ids to show; dashboardLayout → {order:[card ids], hidden:[card ids]}." },
+            value: { description: "New value. stepGoal → whole steps 100–100000, or \"auto\" for the automatic goal (needs Apple Health steps connected on this iPhone); bool → true/false; enum → one listed value; time → HH:MM; plates → array of numbers; fuelHidden → array of card ids; tabs → the full ordered array of up to 4 screen ids shown between Today and More; fuelNutrients → the full array of nutrient ids to show (built-in keys or custom_<lowercase hyphen-separated name>_<g|mg|mcg|iu|ml>, e.g. custom_caffeine_mg); dashboardLayout → {order:[card ids], hidden:[card ids]}." },
           }, required: ["key", "value"], additionalProperties: false } },
           summary: { type: "string", description: "One short line describing the change." },
         },
@@ -982,6 +987,7 @@
             potassium: { type: "number", description: "mg" }, satFat: { type: "number", description: "saturated fat, g" }, cholesterol: { type: "number", description: "mg" },
             calcium: { type: "number", description: "mg" }, iron: { type: "number", description: "mg" }, magnesium: { type: "number", description: "mg" }, zinc: { type: "number", description: "mg" },
             vitaminC: { type: "number", description: "mg" }, vitaminD: { type: "number", description: "mcg" },
+            customNutrients: {type:"array",description:"User-defined nutrient amounts. Use the exact custom key returned by the nutrition read, and the amount in its saved unit.",items:{type:"object",properties:{key:{type:"string"},amount:{type:"number"}},required:["key","amount"],additionalProperties:false}},
           }, additionalProperties: false },
         },
         required: ["op", "date", "food"],
@@ -1450,7 +1456,16 @@
         const raw = args.set && typeof args.set === "object" ? args.set : {};
         for (const [k, v] of Object.entries(raw)) {
           if (k === "name") { const n = cleanStr(v, 120); if (!n) return { ok: false, error: "food_edit: name can't be empty." }; set.name = n; continue; }
-          if (!(k in LIMITS)) return { ok: false, error: `food_edit: unknown field ${k}.` };
+          if(k==="customNutrients"){
+            if(!Array.isArray(v)||v.length>48)return {ok:false,error:"food_edit: expected up to 48 custom nutrient amounts."};
+            for(const row of v){
+              const n=nutritionCore()?.customNutrientOf(row?.key), amount=row?.amount;
+              if(!n||typeof amount!=="number"||!Number.isFinite(amount)||amount<0||amount>n.max||Object.hasOwn(set,n.key))return {ok:false,error:"food_edit: invalid custom nutrient key or amount."};
+              set[n.key]=nutritionCore().roundNutrient(n.key,amount);
+            }
+            continue;
+          }
+          if (!Object.hasOwn(LIMITS,k)) return { ok: false, error: `food_edit: unknown field ${k}.` };
           const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > LIMITS[k]) return { ok: false, error: `food_edit: ${k} must be 0–${LIMITS[k]}.` };
           set[k] = Math.round(n * 10) / 10;
         }

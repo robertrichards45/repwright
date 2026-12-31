@@ -53,6 +53,7 @@
     C("program.missed", "Program", "Review a missed workout or schedule a missed exercise or session on an open day", {read:true, write:true, verify:true, via:"tool:schedule", risk:"confirm", status:"supported", example:"I missed yesterday's workout"}),
     // History and progress
     C("history.view", "History", "Past workouts by date or exercise", {read:true, via:"read:history"}),
+    C("history.calendar", "History", "Daily calendar recap with every workout, recorded nutrition totals and hydration", {read:true, via:"read:history", note:"Use {calendarDay:true,date:YYYY-MM-DD}."}),
     C("history.progress", "History", "Progress and bests for an exercise", {read:true, via:"read:exercise"}),
     C("history.athlete", "History", "Whole training history summarized for a personal strategy", {read:true, via:"read:athlete_history", example:"look at everything I've done and tell me how to train next"}),
     C("history.correct", "History", "Correct a past set or add a missed set", {read:true, write:true, verify:true, undo:true, via:"tool:set", risk:"confirm", example:"yesterday my second bench set was 225 for 8, not 205"}),
@@ -60,12 +61,12 @@
     C("history.delete", "History", "Delete a past workout", {read:true, write:true, verify:true, undo:true, via:"tool:history_edit", risk:"confirm", example:"delete yesterday's workout, it was a duplicate", note:"Undo restores it"}),
     C("history.log", "History", "Log a workout that wasn't recorded", {write:true, verify:true, undo:true, via:"tool:history_edit", risk:"confirm", example:"log yesterday: bench 3x8 at 185, rows 3x10 at 140"}),
     // Nutrition
-    C("nutrition.view", "Nutrition", "A day's food diary and totals", {read:true, via:"read:nutrition"}),
+    C("nutrition.view", "Nutrition", "A day's food diary and selected nutrient totals (with recorded-food coverage)", {read:true, via:"read:nutrition"}),
     C("nutrition.grocery", "Nutrition", "Read the saved meal plan grocery lists, full duration, quantities when measured, and how to share or print", {read:true, via:"read:nutrition", note:"Use {grocery:true}; never combine alternative plans or invent missing quantities."}),
     C("nutrition.log", "Nutrition", "Log food from a description (Coach's estimate, reviewed)", {write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm"}),
     C("nutrition.restaurant", "Nutrition", "Restaurant menu nutrition (published values) and what to order", {read:true, via:"read:restaurant", example:"what can I order at Chick-fil-A?", note:"Chick-fil-A verified; other chains pending"}),
     C("nutrition.log_saved", "Nutrition", "Log a previously saved portion again", {write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"I had the same oatmeal for breakfast"}),
-    C("nutrition.entry_edit", "Nutrition", "Correct any diary entry on any day (name, calories, macros, fiber, sugar, sodium) or remove it", {read:true, write:true, verify:true, undo:true, via:"tool:food_edit", risk:"confirm", example:"the chicken bowl on Tuesday was 640 calories and 48 g protein"}),
+    C("nutrition.entry_edit", "Nutrition", "Correct any diary entry on any day (name, calories, macros, built-in or custom nutrients) or remove it", {read:true, write:true, verify:true, undo:true, via:"tool:food_edit", risk:"confirm", example:"the chicken bowl on Tuesday was 640 calories and 48 g protein"}),
     C("nutrition.edit", "Nutrition", "Change, remove or move a diary entry", {read:true, write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"remove the snack I just logged"}),
     C("nutrition.whole_day", "Nutrition", "Copy yesterday's food diary into today, or clear today's or yesterday's diary", {read:true, write:true, verify:true, undo:true, via:"tool:nutrition", risk:"confirm", example:"copy yesterday's food to today"}),
     C("nutrition.targets", "Nutrition", "Daily calorie and macro targets", {read:true, write:true, verify:true, undo:true, via:"read:nutrition+tool:nutrition", risk:"confirm", status:"partial", note:"Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)"}),

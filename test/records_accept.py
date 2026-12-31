@@ -217,8 +217,17 @@ async def progress_distinguishes_logged_workouts(browser):
         await expect(page.get_by_role("region",name="Training totals").locator(".fp-tile").filter(has_text="Records set")).to_have_text(re.compile(r"0\s*Records set"))
         await expect(page.locator("#progEx option")).to_have_count(1)
         await expect(page.locator("#progEx")).to_have_value("barbell-bench-press")
-        marker=page.get_by_role("link",name=re.compile("2026-12-10: Marked workout"))
+        marker=page.get_by_role("button",name=re.compile("10, 2026-12-10: Marked workout"))
         await marker.click()
+        sheet=page.locator("#sheet")
+        await expect(sheet.get_by_text("Completion only",exact=True)).to_be_visible()
+        await expect(sheet.get_by_text("Workout details",exact=True)).to_have_count(0)
+        await sheet.get_by_role("button",name="Share day recap").click()
+        share=await page.locator("#shareText").input_value()
+        assert "Completion only" in share and "Barbell row" not in share, share
+        await page.locator("#sheet").get_by_role("button",name="Close",exact=True).click()
+        await marker.click()
+        await page.locator("#sheet").get_by_role("button",name="Open workout").click()
         await expect(page.get_by_text("Completion only",exact=True)).to_be_visible()
         assert await page.evaluate("()=>RWDB.all('sessions')")==saved
     finally:

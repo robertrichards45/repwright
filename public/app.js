@@ -3662,6 +3662,20 @@ function planFinishedCard(p) {
     <div class="row wrap"><a class="btn pri" href="#build">Build my next plan</a><button class="btn" data-act="restartPlan">Run it again from week 1</button></div>
     <p class="small mute">Your history, records and last weights carry over either way.</p></section>`;
 }
+function weeklyDayPreview(p,d) {
+        const phaseBookends=window.RWWorkoutPhases?.plannedPhaseOrder?.(d,trainingProfile(p).limits||[],workoutCategory(d)||"general",id=>plannedPhaseActivityFits(id,p))?.bookends||{};
+        const phaseRow=phase=>{
+          const row=phaseBookends[phase];
+          return row?`<div class="li plan-phase-item" data-planned-phase="${phase}"><span class="grow"><b>${esc(row.label)}</b><span class="small mute">${esc(row.description)} · Optional</span></span></div>`:"";
+        };
+  return `${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
+        <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
+          const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
+          const detail = [perSet ? "" : it.load,it.rest ? `rest ${restLabel(it.rest)}` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
+          const art = exerciseArt(exOf(it.exId));
+          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(S.exerciseNames?.[it.exId] || it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
+        }).join("")}${phaseRow("cooldown")}</div>`;
+}
 VIEWS.plan = () => {
   const p = prog(), library = Object.values(PROGS);
   const plans = library.filter(plan=>!RWDB.isArchivedPlan(plan)||plan.id===p?.id);
@@ -3706,21 +3720,10 @@ VIEWS.plan = () => {
       <div class="seg plan-weeks" role="tablist" aria-label="Week">${Array.from({length:p.weeksTotal},(_,i) => `<button role="tab" aria-selected="${i+1 === wk}" class="${i+1 === wk ? "on" : ""}" data-act="planWeek" data-wk="${i+1}">Wk ${i+1}${i+1 === current ? " •" : ""}</button>`).join("")}</div>
       ${block.note ? `<p class="small mute plan-phase-note">${esc(block.note)}</p>` : ""}
       ${days.length ? days.map(d => {
-        const phaseBookends=window.RWWorkoutPhases?.plannedPhaseOrder?.(d,trainingProfile(p).limits||[],workoutCategory(d)||"general",id=>plannedPhaseActivityFits(id,p))?.bookends||{};
-        const phaseRow=phase=>{
-          const row=phaseBookends[phase];
-          return row?`<div class="li plan-phase-item" data-planned-phase="${phase}"><span class="grow"><b>${esc(row.label)}</b><span class="small mute">${esc(row.description)} · Optional</span></span></div>`:"";
-        };
         return `<div class="card plan-session">
         <div class="row between plan-session-head"><div><span class="tag">${DOWL[d.dow]}</span><h3>${esc(d.name)}</h3><span class="small mute">${d.items.filter(i=>i.kind!=="warmup").length} exercise${d.items.filter(i=>i.kind!=="warmup").length===1 ? "" : "s"} · about ${estMinutes(d)} min</span></div>
         <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm${upNext&&upNext.wk===wk&&upNext.day?.dow===d.dow?" pri":""}" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
-        ${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
-        <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
-          const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
-          const detail = [perSet ? "" : it.load,it.rest ? `rest ${restLabel(it.rest)}` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
-          const art = exerciseArt(exOf(it.exId));
-          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(S.exerciseNames?.[it.exId] || it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
-        }).join("")}${phaseRow("cooldown")}</div>
+        <details open class="weekly-preview"><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center">Workout details</summary>${weeklyDayPreview(p,d)}</details>
         ${workoutPlanLocks(p,d,wk)}
       </div>`;}).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
     </section>
@@ -5798,7 +5801,7 @@ VIEWS.train = () => {
     <p class="small mute">Just want to lift today? Start a <button type="button" class="linkish" data-act="startEmpty">Blank workout</button>${window.RWMyWorkouts?' or open <a href="#workouts">Workouts</a>':""}.</p></div>`;
     return `<div class="stack train-ready"><h1>Plan</h1>
     ${today ? `<button class="btn pri train-start-today" data-act="startDay" data-dow="${today.day.dow}" data-wk="${today.wk}">${ic("play",20)} Start today’s workout: ${esc(today.day.name)}</button>` : ""}
-    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
+    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<div class="weekly-preview-row" style="position:relative"><details class="weekly-preview"><summary class="li train-session" style="cursor:pointer;list-style:none;padding-right:56px"><span class="row" style="width:100%;min-width:0"><span class="tag">${DOW[d.dow]}</span><span class="grow" style="min-width:0"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span><span aria-hidden="true" class="weekly-chevron">${ic("chev",18)}</span></span></summary><div class="stack" style="padding:0 12px 14px">${weeklyDayPreview(p,d)}</div></details><button type="button" class="btn sm ghost" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}" aria-label="Start ${esc(d.name)}" style="position:absolute;top:9px;right:4px;min-width:44px;min-height:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;color:var(--acc)">${ic("play",18)}</button></div>`).join("")}</div></section>`
     : `<section class="card train-schedule"><h2>${esc(p.name)}</h2><p class="mute">This plan has finished or hasn’t started yet.</p><a class="btn" href="#plan">Open Plans</a></section>`}
     <div class="row train-tools"><button type="button" class="btn" data-act="newPlanChoice">New plan</button><button class="btn" data-act="startEmpty">${ic("plus",18)} Blank workout</button></div></div>`;
   }
@@ -12336,7 +12339,7 @@ VIEWS.progress = () => {
   <div><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a></div>
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" class="fit-select" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(loggedLiftName(id))}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   <div class="card"><div class="row between"><button class="btn sm" data-act="calNav" data-d="-1" aria-label="Previous month">‹</button><h3>${m.toLocaleDateString(undefined, {month:"long", year:"numeric"})}</h3><button class="btn sm" data-act="calNav" data-d="1" aria-label="Next month">›</button></div>
-  <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === trainingDay() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
+  <div class="cal" role="group" aria-label="Activity calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]||[], food=S.settings.nutritionOn&&(FOOD[k]||[]).length, water=window.RWHydration?.total(WATER,k)>0; return `<button type="button" class="cd ${s.length?"on":food||water?"logged":""} ${k===trainingDay()?"today":""}" data-act="calendarDay" data-date="${k}" aria-label="${i+1}, ${esc(k)}: ${esc([s.length?s.map(x=>x.name).join(", "):"",food?"nutrition logged":"",water?"water logged":""].filter(Boolean).join("; ")||"no activity logged")}">${i+1}</button>`; }).join("")}</div></div>
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#checkin">Weekly check-in</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
   <details class="progress-more" ${foldAttr("progress-more")}><summary class="btn">See more</summary><div class="stack">
   ${milestonesCard()}
@@ -13397,11 +13400,45 @@ function sessionText(s) {
   const date = s.dateOnly ? day : `${day} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const headings = [s.name, date];
   if (s.end > s.start) headings.push(`Workout time ${workoutDuration(s.end - s.start)}`);
+  // A completion marker is not an exercise log; never report its template sets as performed.
+  if (s.completionOnly) return [...headings,"Completion only"].join("\n");
   const exercises = s.exercises.map(e => {
     const lines = sharedSetLines(e);
     return lines.length ? [e.name, ...lines].join("\n") : "";
   }).filter(Boolean);
   return [headings.join("\n"), ...exercises, ...(window.RWWorkoutPhases?.historySummary(s)||[])].join("\n\n");
+}
+function dailyCalendarRecap(day){
+  const sessions=SESS.filter(s=>workoutRecordDay(s)===day).slice().reverse();
+  const foods=S.settings.nutritionOn&&Array.isArray(FOOD[day])?FOOD[day]:[];
+  const N=window.RWNutrition, H=window.RWHydration, water=H?H.total(WATER,day):0;
+  const totals=foodLogSummary(foods);
+  const nutrients=N?[...new Set([...trackedNutrients(),...foods.flatMap(f=>Object.keys(N.nutrientsOf(f)))])].map(key=>{
+    const n=N.nutrientOf(key), t=N.nutrientTotal(foods,key);
+    return {key,label:n.label,unit:n.unit,...t};
+  }):[];
+  const nutritionLines=foods.length?[...foodLogFields.map(([key,label])=>`${label}: ${totals[key].missing===foods.length?"not recorded":Math.round(totals[key].sum*10)/10+(key==="cal"?" kcal":" g")+(totals[key].missing?` (${foods.length-totals[key].missing} of ${foods.length} foods)`:"")}`),
+    ...nutrients.map(n=>`${n.label}: ${n.known?N.nutrientText(n.key,n.sum)+(n.known<foods.length?` (${n.known} of ${foods.length} foods)`:""):"not recorded"}`)]:[];
+  return {sessions,foods,nutritionLines,water};
+}
+function calendarRecapText(day,recap,includeNutrition=true){
+  const parts=[`BeyondRep · ${parseYmd(day).toLocaleDateString(undefined,{weekday:"long",year:"numeric",month:"long",day:"numeric"})}`];
+  if(recap.sessions.length)parts.push("Workouts",...recap.sessions.map(sessionText));
+  if(includeNutrition&&recap.foods.length)parts.push("Nutrition",recap.nutritionLines.join("\n"),"Foods logged: "+recap.foods.map(f=>f.name).join(", "));
+  if(includeNutrition&&recap.water>0)parts.push(`Water: ${recap.water.toLocaleString()} mL`);
+  if(parts.length===1)parts.push("No activity logged for this date.");
+  return parts.join("\n\n");
+}
+function calendarDaySheet(day){
+  if(typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day)||ymd(parseYmd(day))!==day)return;
+  const recap=dailyCalendarRecap(day), hasNutrition=recap.foods.length||recap.water>0;
+  const ui=sheet(`<h3>${esc(parseYmd(day).toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"}))}</h3>
+    <section class="stack"><h4>Workouts (${recap.sessions.length})</h4>${recap.sessions.length?recap.sessions.map(s=>`<div class="card"><b>${esc(s.name)}</b><p class="small mute">${s.completionOnly?"Completion only":s.exercises.length+" exercises"}${s.end>s.start?" · "+workoutDuration(s.end-s.start):""}</p>${s.completionOnly?"":`<details><summary>Workout details</summary><p class="small" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(sessionText(s))}</p></details>`}<button type="button" class="btn sm" data-act="calendarWorkout" data-id="${esc(s.id)}">Open workout</button></div>`).join(""):'<p class="small mute">No workouts logged.</p>'}</section>
+    ${S.settings.nutritionOn?`<section class="stack"><h4>Nutrition${recap.foods.length?` · ${recap.foods.length} foods`:""}</h4>${recap.foods.length?`<div class="fuel-nf">${recap.nutritionLines.map(line=>`<div class="fuel-nf-row">${esc(line)}</div>`).join("")}</div><details><summary>Foods logged</summary><ul>${recap.foods.map(f=>`<li>${esc(f.name)}</li>`).join("")}</ul></details>`:'<p class="small mute">No food logged.</p>'}</section>`:""}
+    ${recap.water>0?`<p>Water: ${recap.water.toLocaleString()} mL</p>`:""}
+    ${hasNutrition?'<label class="switch"><input id="calendarShareNutrition" type="checkbox" checked> Include nutrition and hydration when sharing</label>':""}
+    <div class="row"><button type="button" class="btn pri" id="calendarShare" ${recap.sessions.length||hasNutrition?"":"disabled"}>Share day recap</button><button type="button" class="btn" data-act="close">Close</button></div>`);
+  $("#calendarShare",ui).onclick=()=>shareTextSheet("Daily activity recap",calendarRecapText(day,recap,$("#calendarShareNutrition",ui)?.checked!==false));
 }
 function shareTextSheet(title, text, date = null, shareCsv = null) {
   const dialog = sheet(`<h3>${esc(title)}</h3>
@@ -18991,6 +19028,7 @@ const trackedNutrients = () => window.RWNutrition?.trackedNutrients?.(S.settings
 const nutrientLabel = k => window.RWNutrition?.nutrientOf?.(k)?.label || k;
 // Typed amounts show only for nutrients the person chose themselves, so the default forms stay short.
 const typedNutrients = () => Array.isArray(S.settings.fuelNutrients) ? trackedNutrients() : [];
+const entryNutrientKeys = entry => [...new Set([...trackedNutrients(),...Object.keys(RWNutrition.nutrientsOf(entry))])];
 const foodValueRecorded = (entry,key) => entry[key] != null &&
   (typeof entry[key] === "number" || typeof entry[key] === "string" && entry[key].trim() !== "") &&
   Number.isFinite(Number(entry[key]));
@@ -19047,7 +19085,7 @@ function openManualFoodCorrection(day,index,id){
   const derived=entry.calFromMacros===true;
   const fields=[["name","Food & amount","text"],["cal",derived?"Calories (calculated from macros)":"Calories","decimal"],
     ["protein","Protein (g)","decimal"],["carbs","Carbs (g)","decimal"],["fat","Fat (g)","decimal"],
-    ...typedNutrients().map(k=>[k,`${nutrientLabel(k)} (${RWNutrition.nutrientOf(k).unit})`,"decimal"])];
+    ...[...new Set([...typedNutrients(),...Object.keys(RWNutrition.nutrientsOf(entry))])].map(k=>[k,`${nutrientLabel(k)} (${RWNutrition.nutrientOf(k).unit})`,"decimal"])];
   const seed=Object.fromEntries(fields.map(([key])=>[key,key==="name"?String(entry.name??""):
     (foodValueRecorded(entry,key)?String(entry[key]):"")]));
   const dialog=sheet(`<h3>Correct manual food entry</h3><p class="small mute">${esc(fmtDate(parseYmd(day)))||""}. This changes only this entry. A blank amount is not recorded; enter 0 to record zero.</p>
@@ -19341,26 +19379,51 @@ function startFastClock(){
 /* ---- Nutrition screen cards the person can hide (Settings-free: Customize on the Nutrition screen). ---- */
 const FUEL_CARDS=[["rings","Calorie and protein rings"],["extras","Other nutrients (choose below)"],["water","Water"],["week","Last 7 days"],["recent","Favorites and recent foods"]];
 const fuelCardHidden=key=>Array.isArray(S.settings.fuelHidden)&&S.settings.fuelHidden.includes(key);
-function customizeFuelSheet(){
-  const ui=sheet(`<h3>Customize Nutrition</h3><p class="small mute">Choose what shows on the Nutrition screen. Totals and your food journal always show.</p>
-    <form class="stack">${FUEL_CARDS.map(([key,label])=>`<label class="switch"><input type="checkbox" name="${key}" ${fuelCardHidden(key)?"":"checked"}> ${esc(label)}</label>`).join("")}
-    ${window.RWNutrition?.NUTRIENTS?`<fieldset class="stack fuel-nutrient-pick"><legend>Nutrients to track</legend>
-      <p class="small mute">Pick any you follow. Totals count only foods that list them.</p>
-      ${RWNutrition.NUTRIENTS.map(n=>`<label class="switch"><input type="checkbox" name="nutrient" value="${n.key}" ${trackedNutrients().includes(n.key)?"checked":""}> ${esc(n.label)} (${n.unit})</label>`).join("")}</fieldset>`:""}
+function customizeFuelSheet(nutrientsFirst=false){
+  const N=window.RWNutrition;
+  const previousCustom = N ? [...new Set([...(Array.isArray(S.settings.fuelCustomNutrients)?S.settings.fuelCustomNutrients:[]),...trackedNutrients(),
+    ...Object.values(FOOD).flatMap(rows=>Array.isArray(rows)?rows.flatMap(f=>Object.keys(N.nutrientsOf(f))):[])])].filter(k=>N.customNutrientOf(k)).slice(0,48) : [];
+  const nutrientPick = n => `<label class="switch"><input type="checkbox" name="nutrient" value="${esc(n.key)}" ${trackedNutrients().includes(n.key)?"checked":""}> ${esc(n.label)} (${esc(n.unit)})</label>`;
+  const nutrientPanel = N ? `<fieldset class="stack fuel-nutrient-pick"><legend>Nutrients to track</legend>
+      <p class="small mute">Choose the nutrients you want to see in your totals and enter when logging food. Unknown amounts stay unrecorded.</p>
+      ${N.NUTRIENTS.map(nutrientPick).join("")}
+      <div id="customNutrientChoices" class="stack">${previousCustom.map(k=>nutrientPick(N.nutrientOf(k))).join("")}</div>
+      <div class="grid2"><label class="f">Custom nutrient name<input id="customNutrientName" maxlength="48" placeholder="e.g. Caffeine"></label>
+      <label class="f">Unit<select id="customNutrientUnit"><option value="mg">mg</option><option value="g">g</option><option value="mcg">mcg</option><option value="iu">IU</option><option value="ml">mL</option></select></label></div>
+      <button class="btn" type="button" id="addCustomNutrient">Add custom nutrient</button><p class="small mute" id="customNutrientStatus" role="status"></p>
+      </fieldset>` : "";
+  const cards=FUEL_CARDS.map(([key,label])=>`<label class="switch"><input type="checkbox" name="${key}" ${fuelCardHidden(key)?"":"checked"}> ${esc(label)}</label>`).join("");
+  const ui=sheet(`<h3>${nutrientsFirst?"Track nutrients":"Customize Nutrition"}</h3><p class="small mute">Choose what shows on the Nutrition screen. Totals and your food journal always show.</p>
+    <form class="stack">${nutrientsFirst?nutrientPanel+cards:cards+nutrientPanel}
     ${window.RWFasting?(fastingAllowed()?`<label class="switch"><input type="checkbox" name="fasting" ${S.settings.fastingOn===true?"checked":""}> Fasting timer (optional)</label>`:'<p class="small mute">The fasting timer isn’t available for people under 18.</p>'):""}
     <div class="row"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
-  const form=ui.querySelector("form");
+  const form=ui.querySelector("form"), added=$( "#addCustomNutrient",ui);
+  if(nutrientsFirst)form.elements.extras.checked=true;
+  if(added)added.onclick=()=>{
+    const name=$("#customNutrientName",ui), unit=$("#customNutrientUnit",ui), note=$("#customNutrientStatus",ui);
+    const key=N.customNutrientKey(name.value,unit.value);
+    if(!key){note.textContent="Enter a nutrient name using letters, numbers, spaces or hyphens, and its correct unit. Calories and macros are already tracked.";return;}
+    const existing=[...form.querySelectorAll("[name=nutrient]")].find(el=>el.value===key);
+    if(existing)existing.checked=true;
+    else {
+      if(form.querySelectorAll("#customNutrientChoices input").length>=48){note.textContent="You can keep up to 48 custom nutrients.";return;}
+      $("#customNutrientChoices",ui).insertAdjacentHTML("beforeend",nutrientPick(N.nutrientOf(key)));
+      $("#customNutrientChoices",ui).lastElementChild.querySelector("input").checked=true;
+    }
+    note.textContent=N.nutrientOf(key).label+" selected. Tap Save to apply.";name.value="";
+  };
   form.onsubmit=async e=>{
     e.preventDefault();
     const hidden=FUEL_CARDS.map(([key])=>key).filter(key=>!form.elements[key].checked);
-    const before=S.settings.fuelHidden, beforeFast=S.settings.fastingOn, beforeNutrients=S.settings.fuelNutrients;
+    const before=S.settings.fuelHidden, beforeFast=S.settings.fastingOn, beforeNutrients=S.settings.fuelNutrients, beforeCustom=S.settings.fuelCustomNutrients;
     S.settings.fuelHidden=hidden;
     // Saved only once the choice differs, so someone who never picks keeps the default list.
     const picks=[...form.querySelectorAll("[name=nutrient]:checked")].map(el=>el.value);
-    if(window.RWNutrition?.NUTRIENTS&&picks.join()!==trackedNutrients().join())S.settings.fuelNutrients=picks;
+    if(N&&(nutrientsFirst||picks.join()!==trackedNutrients().join()))S.settings.fuelNutrients=N.trackedNutrients(picks);
+    if(N)S.settings.fuelCustomNutrients=[...form.querySelectorAll("[name=nutrient]")].map(el=>el.value).filter(k=>N.customNutrientOf(k));
     if(form.elements.fasting)S.settings.fastingOn=form.elements.fasting.checked;
     try{await saveState(true);closeSheet();render();toast("Nutrition screen updated");}
-    catch{S.settings.fuelHidden=before;S.settings.fastingOn=beforeFast;if(beforeNutrients===undefined)delete S.settings.fuelNutrients;else S.settings.fuelNutrients=beforeNutrients;toast("Couldn’t save that. Try again.");}
+    catch{S.settings.fuelHidden=before;S.settings.fastingOn=beforeFast;if(beforeNutrients===undefined)delete S.settings.fuelNutrients;else S.settings.fuelNutrients=beforeNutrients;if(beforeCustom===undefined)delete S.settings.fuelCustomNutrients;else S.settings.fuelCustomNutrients=beforeCustom;toast("Couldn’t save that. Try again.");}
   };
 }
 /* ---- This week: calories and protein from recorded days, water days, for the 7 days ending on the journal day. ---- */
@@ -19508,7 +19571,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   };
   // Tracked nutrients: totals only from foods that record them, with how many do. One the person added and no food lists says so.
   const extraTotals=trackedNutrients().map(key=>{
-    const total=RWNutrition.nutrientTotal(items,key), label=nutrientLabel(key);
+    const total=RWNutrition.nutrientTotal(items,key), label=esc(nutrientLabel(key));
     return total.known?`<span><b>${label} ${RWNutrition.nutrientText(key,total.sum)}</b> <span class="mute">${total.known===items.length?"all foods":`${total.known} of ${items.length} foods`}</span></span>`
       :items.length&&typedNutrients().includes(key)?`<span><b>${label}</b> <span class="mute">not listed for today’s foods</span></span>`:"";
   }).filter(Boolean);
@@ -19549,7 +19612,9 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     <div class="fuel-macro-grid">
       ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",t.carbs||null," g",split?`${split.carbs}% of kcal`:"")}${metric("fat","Fat",t.fat||null," g",split?`${split.fat}% of kcal`:"")}
     </div>
+    <div class="row between"><h3>Other nutrients</h3><button class="btn sm" type="button" data-act="trackNutrients">Track nutrients</button></div>
     ${fuelCardHidden("extras")?"":fiberLine}
+    ${!fuelCardHidden("extras")&&!extraTotals.length?'<p class="small mute">Choose potassium, vitamins, minerals or a custom nutrient to track.</p>':""}
     ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
   </section>
   <section class="card stack fuel-entry" aria-label="Add food"><div class="row between fuel-entry-head"><h2>Add food</h2>${fuelAddMeal&&fuelDate===ymd()?`<span class="fuel-adding" role="status">Adding to ${esc(window.RWNutrition?.slotLabel?.(FMEALS,fuelAddMeal)||"")} <button type="button" class="btn sm ghost" data-act="clearAddMeal" aria-label="Stop adding to ${esc(window.RWNutrition?.slotLabel?.(FMEALS,fuelAddMeal)||"this meal")}">✕</button></span>`:""}</div>
@@ -19597,13 +19662,45 @@ async function persistFoodMeals(){
     if(fuelAddMeal&&hadMap&&Object.keys(FMEALS?.days?.[day]||{}).length>before){fuelAddMeal="";if(route()==="fuel")render();}
   }catch{}finally{foodMealsSaving=false;}
 }
+// Edit only additional nutrient facts, including missing label data on scanned or estimated foods.
+function editFoodNutrientSheet(day,id){
+  const entry=(FOOD[day]||[]).find(e=>e?.id===id), N=window.RWNutrition;
+  if(!entry||!N){toast("Food entry unavailable.");return;}
+  const keys=[...new Set([...N.NUTRIENTS.map(n=>n.key),...entryNutrientKeys(entry)])], expected=JSON.stringify(entry);
+  const ui=sheet(`<h3>Edit nutrients · ${esc(entry.name)}</h3><p class="small mute">Enter amounts for the food you logged. Leave unknown amounts blank, or enter 0 if the label says zero.</p>
+    <form class="stack"><div class="grid2">${keys.map(k=>{const n=N.nutrientOf(k);return `<label class="f">${esc(n.label)} (${esc(n.unit)})<input name="${esc(k)}" type="number" min="0" max="${n.max}" step="any" inputmode="decimal" value="${foodValueRecorded(entry,k)?esc(entry[k]):""}"></label>`;}).join("")}</div>
+    <p role="status" class="small mute"></p><div class="row"><button type="submit" class="btn pri">Save nutrients</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
+  const form=$("form",ui), save=$('button[type="submit"]',ui), note=$('[role="status"]',ui);
+  // Compare the actual initial input strings, not rounded display values. An
+  // untouched field may contain a legitimate fractional amount from scaling.
+  const initial=new Map(keys.map(k=>[k,form.elements[k].value.trim()]));
+  form.noValidate=true; // Validate only edited amounts; older stored facts stay intact.
+  form.onsubmit=async e=>{
+    e.preventDefault();if(save.disabled)return;
+    if(!ui.isConnected||route()!=="fuel"||fuelDate!==day){note.textContent="The journal day changed. Open this entry again.";return;}
+    const next={...entry};
+    for(const k of keys){const input=form.elements[k], raw=input.value.trim(), value=Number(raw);
+      if(!input.validity.badInput&&raw===initial.get(k))continue;
+      if(input.validity.badInput||raw&&(!Number.isFinite(value)||value<0||value>N.nutrientOf(k).max)){note.textContent="Check "+N.nutrientOf(k).label+".";return;}
+      if(!raw)delete next[k];else next[k]=N.roundNutrient(k,value);
+    }
+    save.disabled=true;
+    try{
+      const result=await RWDB.replaceFoodEntry(day,id,expected,next);
+      if(!result?.saved){if(Array.isArray(result?.meals))FOOD[day]=result.meals;note.textContent="This entry changed. Reopen it before editing.";return;}
+      const back=await RWDB.get("meals",day);
+      if(!Array.isArray(back)||!back.some(f=>f.id===id&&JSON.stringify(f)===JSON.stringify(next))){note.textContent="Could not verify the save. Reopen the journal.";return;}
+      FOOD[day]=back;if(ui.isConnected)closeSheet();if(route()==="fuel")render();toast("Nutrients saved");
+    }catch{note.textContent="Couldn’t save nutrients. Try again.";}finally{save.disabled=false;}
+  };
+}
 // Food detail: every recorded amount, where it came from, share of today's goals, and servings that scale together.
 function foodDetailSheet(day,id){
   const entry=(FOOD[day]||[]).find(e=>e?.id===id);
   if(!entry){toast("That food entry changed. Check your journal.");return;}
   const t=targets(), base=Number.isFinite(entry.portionFactor)&&entry.portionFactor>0?entry.portionFactor:1;
   const rows=[["cal","Calories"," kcal"],["protein","Protein"," g"],["carbs","Carbs"," g"],["fat","Fat"," g"],
-    ...(window.RWNutrition?.NUTRIENTS||[]).filter(n=>RWNutrition.DEFAULT_NUTRIENTS.includes(n.key)||trackedNutrients().includes(n.key)).map(n=>[n.key,n.label," "+n.unit])];
+    ...entryNutrientKeys(entry).map(k=>RWNutrition.nutrientOf(k)).filter(Boolean).map(n=>[n.key,n.label," "+n.unit])];
   const has=k=>entry[k]!=null&&entry[k]!==""&&Number.isFinite(Number(entry[k]));
   const fmt=(k,n)=>k==="cal"?Math.round(n).toLocaleString():(window.RWNutrition?.roundNutrient?.(k,n)??Math.round(n*10)/10).toLocaleString();
   const table=f=>rows.map(([k,label,unit])=>`<div class="fuel-nf-row${k==="cal"?" big":""}"><span>${label}</span><b>${has(k)?fmt(k,Number(entry[k])*f)+unit:'<span class="mute">not recorded</span>'}</b>${has(k)&&((k==="cal"&&t.cal)||(k==="protein"&&t.protein))?`<small>${Math.round(Number(entry[k])*f/(k==="cal"?t.cal:t.protein)*100)}% of goal</small>`:""}</div>`).join("");
@@ -19616,6 +19713,7 @@ function foodDetailSheet(day,id){
     <p class="small mute">${base!==1?`Logged at ${Math.round(base*100)/100}× its first amount. `:""}Every recorded amount scales together; amounts that weren’t recorded stay unrecorded.</p>
     <div class="row fuel-detail-acts"><button type="button" class="btn pri" data-save hidden>Save servings</button>
     ${window.RWNutrition?.setMeal?`<button type="button" class="btn" data-act="moveFoodMeal" data-day="${esc(day)}" data-id="${esc(id)}">Move to a meal</button>`:""}
+    <button type="button" class="btn" data-act="editFoodNutrients" data-day="${esc(day)}" data-id="${esc(id)}">Edit nutrient amounts</button>
     <button type="button" class="btn ghost" data-act="close">Close</button></div>`);
   let servings=1;
   const out=$("output",ui), nf=$(".fuel-nf",ui), save=$("[data-save]",ui);
@@ -27333,6 +27431,14 @@ const COACH_SETTING_LABELS={units:"Units",restDefault:"Default rest",showRpe:"Sh
 const coachSettingShow=(k,v)=>k==="restDefault"?`${v} s`:k==="units"?v:k==="workoutDayStart"?coachSettingLabel(k,v):v?"On":"Off";
 const COACH_READS={
   history(a){
+    if(a?.calendarDay===true){
+      const day=coachToolDay(a.date||"today");
+      if(!day||ymd(parseYmd(day))!==day)return {error:"Use a valid calendar date."};
+      const recap=dailyCalendarRecap(day);
+      return {date:day,workouts:recap.sessions.map(s=>({name:s.name,detail:sessionText(s)})),
+        nutrition:recap.foods.length?{foods:recap.foods.map(f=>f.name),totals:recap.nutritionLines}:null,
+        waterMl:recap.water||null};
+    }
     const now=Date.now(),days=Math.max(1,Math.min(365,Number(a?.days)||30)),since=now-days*864e5;
     const named=a?.exercise?RWCoachActions.matchExercise(String(a.exercise),coachKnownExercises(),[]):null;
     if(a?.exercise&&!named)return {error:"no exercise with that name"};
@@ -27451,7 +27557,7 @@ const COACH_READS={
     }
     const recent7d=loggedDays?{loggedDays,avgCal:Math.round(cal7/loggedDays),avgProtein:Math.round(pro7/loggedDays)}:undefined;
     const under=f=>NM?.slotLabel?.(FMEALS,FMEALS?.days?.[day]?.[f?.id])||undefined;
-    return {date:day,entryCount:all.length,omittedEntries:all.length-items.length,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat,meal:under(f)})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
+    return {date:day,entryCount:all.length,omittedEntries:all.length-items.length,trackedNutrients:(NM?.trackedNutrients?.(S.settings.fuelNutrients)||[]).map(k=>{const n=NM.nutrientOf(k);return {key:k,label:n.label,unit:n.unit,...NM.nutrientTotal(all,k)};}),entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat,meal:under(f),...(NM?.nutrientsOf?.(f)||{})})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
       dailyTargets:setTargets(),...(hydration?{hydration}:{}),...(recent7d?{recent7d}:{})};
   },
   restaurant(a){
@@ -32100,6 +32206,7 @@ const coachSettingShowAny = (key, v) => {
   if (spec.type === "bool") return v ? "On" : "Off";
   if (spec.type === "dashboard") return `${(v?.order || []).filter(x => !(v?.hidden || []).includes(x)).join(", ")}${v?.hidden?.length ? ` (hidden: ${v.hidden.join(", ")})` : ""}`;
   if (spec.type === "tabs") return ["Today", ...(Array.isArray(v) ? v : defaultTabs()).map(x => TAB_INFO.get(x)?.label || x), "More"].join(", ");
+  if (key==="fuelNutrients"&&Array.isArray(v))return v.length?v.map(k=>{const n=RWNutrition.nutrientOf(k);return n?`${n.label} (${n.unit})`:k;}).join(", "):"none";
   if (Array.isArray(v)) return v.length ? v.join(", ") : "none";
   if (key === "restDefault") return `${v} s`;
   if (key === "stepGoal") return v === "auto" ? "Automatic" : Number.isFinite(Number(v)) ? `${Number(v).toLocaleString("en-US")} steps` : "(none)";
@@ -40167,6 +40274,8 @@ document.addEventListener("click", async e => {
     }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
     case "removeWorkoutTarget": confirmRemoveWorkoutTarget(b.dataset.goal);break;
+    case "calendarDay": calendarDaySheet(b.dataset.date);break;
+    case "calendarWorkout": {const id=b.dataset.id; if(SESS.some(s=>s.id===id)){closeSheet();location.hash="#session/"+encodeURIComponent(id);}break;}
     case "calNav": { const n = trainingDate(); const m = calMonth || new Date(n.getFullYear(), n.getMonth(), 1); calMonth = new Date(m.getFullYear(), m.getMonth() + +b.dataset.d, 1); render(); break; }
     case "calcMode": calc.mode = b.dataset.m; render(); break;
     // The field holds text; a number here made the plate math throw, so −10/−5/+5/+10 did nothing.
@@ -40529,6 +40638,8 @@ document.addEventListener("click", async e => {
     case "fuelTrendSpan": fuelTrendSpan=b.dataset.span==="30"?30:7; if(route()==="fuel")render(); break;
     case "restaurantMenu": if(route()==="fuel"&&window.RWRestaurants)restaurantMenuSheet();break;
     case "customizeFuel": if(route()==="fuel")customizeFuelSheet();break;
+    case "trackNutrients": if(route()==="fuel")customizeFuelSheet(true);break;
+    case "editFoodNutrients": if(route()==="fuel")editFoodNutrientSheet(b.dataset.day,b.dataset.id);break;
     case "waterSettings": if(route()==="fuel"&&window.RWHydration)waterSettingsSheet();break;
     case "relogFood": {
       // One tap logs a recent food again to today, as a new entry with the same recorded values.

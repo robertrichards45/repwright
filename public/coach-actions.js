@@ -6613,13 +6613,15 @@
     "potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"]) {
     const next = {...entry};
     let scaled = 0;
-    for (const key of fields) {
+    const NC = root.RWNutrition || (typeof module === "object" && module.exports ? require("./nutrition-core.js") : null);
+    const allFields = [...new Set([...fields, ...Object.keys(entry).filter(k => NC?.customNutrientOf(k))])];
+    for (const key of allFields) {
       const v = entry[key];
       if (v == null || (typeof v === "string" && !v.trim())) continue;
       const n = Number(v);
       if (!Number.isFinite(n) || n < 0) return null;
       const amount = Math.round(n * factor * 1000) / 1000;
-      if (amount > (key === "cal" ? 20000 : ["sodium", "potassium", "calcium", "cholesterol", "magnesium", "vitaminC"].includes(key) ? 100000 : 2500)) return null;
+      if (amount > (NC?.customNutrientOf(key)?.max ?? (key === "cal" ? 20000 : ["sodium", "potassium", "calcium", "cholesterol", "magnesium", "vitaminC"].includes(key) ? 100000 : 2500))) return null;
       next[key] = amount; scaled++;
     }
     if (!scaled) return null;
