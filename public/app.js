@@ -172,17 +172,27 @@ const waitForLocalActiveWrites = () => localActiveWrites
 const saveActive = async () => {
   localActiveWrites++;
   try {
+    // Checkpoint locally before awaiting IndexedDB so a killed tab or transient IDB error never loses a logged set.
+    try { window.RWWearable?.checkpointWorkoutSnapshot?.(localStorage, ACTIVE); } catch {}
+    let snapshot = ACTIVE && JSON.parse(JSON.stringify(ACTIVE));
     if (activeSyncBase !== null) {
       const base = JSON.parse(activeSyncBase), disk = (await RWDB.get("kv", "active")) || null;
       activeSyncBase = null;
       if (base && !disk) { ACTIVE = null; restEnd = 0; restFor = ""; invalidateRestCompletion(); render(); toast("This workout was finished or discarded in another window."); return; }
       if (!sameJson(disk, base)) {
         ACTIVE = mergeEdits(base, JSON.parse(JSON.stringify(ACTIVE)), disk);
+        snapshot = ACTIVE && JSON.parse(JSON.stringify(ACTIVE));
+        try { window.RWWearable?.checkpointWorkoutSnapshot?.(localStorage, ACTIVE); } catch {}
         otherWindowChanged = false;
         queueMicrotask(render);
       }
     }
-    await RWDB.put("kv", "active", ACTIVE && JSON.parse(JSON.stringify(ACTIVE)));
+    try {
+      await RWDB.put("kv", "active", snapshot);
+    } catch (firstErr) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      await RWDB.put("kv", "active", snapshot);
+    }
     try { window.RWWearable?.checkpointWorkoutSnapshot?.(localStorage, ACTIVE); } catch {}
   } catch (error) { warnSave(error); }
   finally {
@@ -8367,24 +8377,31 @@ function ownsForegroundRest(fallback=false){
   return (window.RW_NATIVE?.foregroundRest===true||fallback)&&window.RWNativeAudio?.active===true&&
     typeof window.RWCoachAudioSession?.restBrief==="function"&&S.settings.restVoice!==false;
 }
+let restBriefHistory = [], restBriefWorkoutKey = "";
 function announceForegroundRest(source){
   const audio=window.RWCoachAudioSession.shared, workout=ACTIVE;
+  const wKey=workout?`${workout.id||""}:${workout.start||""}`:"";
+  if(wKey!==restBriefWorkoutKey){restBriefWorkoutKey=wKey;restBriefHistory=[];}
   const receipt=restCompletion={workout,outcome:"announcing",controller:new AbortController()};
   const owns=()=>restCompletion===receipt&&ACTIVE===workout&&!receipt.controller.signal.aborted;
   const next=guidedNextOpenSet();
   const exercise=source&&workout?.exercises?.find(e=>e.uid===source.exercise);
   const previous=exercise?.sets?.find(z=>z.id===source.set&&z.at===source.at&&z.done);
   const row=next?.e.sets[next.si],cap=next&&RWGuided.equipmentLoadLimit(next.e);
+  const step=row?.u==="kg"?2.5:5;
+  const canIncrease=!cap||!RWGuided.exceedsEquipmentLoadLimit(next.e,Number(row?.w)+step,row?.u);
   const line=window.RWCoachAudioSession.restBrief({next,previous,exercise,quiet:S.settings.guideQuiet===true||S.settings.deviceVoiceFallback===false,
     minimal:S.settings.coachFrequency==="minimal",
-    overCap:!!cap&&RWGuided.exceedsEquipmentLoadLimit(next.e,row.w,row.u)});
+    overCap:!!cap&&RWGuided.exceedsEquipmentLoadLimit(next.e,row.w,row.u),
+    canIncrease,loadStep:step,recentCues:restBriefHistory});
   receipt.line=line;
   drawRestCompletion();
   const start=Date.now();
-  const trace=(outcome,cause)=>{try{diagRecord("voice.rest",{op:"rest",outcome,cause,ms:Date.now()-start});}catch{}};
+  const trace=(outcome,cause,extra={})=>{try{diagRecord("voice.rest",{op:"rest",outcome,cause,ms:Date.now()-start,...extra});}catch{}};
   const expire=reason=>{
     if(!owns())return;
-    receipt.outcome="speechUnavailable";drawRestCompletion();trace("failed",reason);
+    receipt.outcome="speechUnavailable";drawRestCompletion();
+    trace("failed",reason,{stage:audio.snapshot().state,class:reason==="changed"?"cancelled":"confirmed"});
   };
   const attempt=()=>{
     if(!owns())return;
@@ -41513,10 +41530,12 @@ navigator.mediaDevices?.addEventListener?.("devicechange",()=>{try{window.RWCoac
 window.addEventListener?.("rw-audio-route",ev=>{
   const d=ev?.detail||{};
   try{window.RWCoachAudioSession?.shared?.setRoute?.({kind:String(d.reason||"route_change"),bluetooth:d.hasBluetooth===true,label:String(d.outputPort||"unknown")});}catch{}
+  try{diagRecord("audio.route_changed",{op:"route",outcome:d.hasBluetooth===true?"bluetooth":"speaker",cause:String(d.reason||"route_change").slice(0,32)});}catch{}
   if(appLoaded){syncCoachWake();if(typeof scheduleClosedLoopRecovery==="function")scheduleClosedLoopRecovery("audio_route");}
 });
 window.addEventListener?.("rw-audio-interruption",ev=>{
   const d=ev?.detail||{};
+  try{diagRecord("audio.interrupted",{op:"interruption",outcome:d.type==="began"?"began":"ended",cause:d.shouldResume===true?"should_resume":"no_resume"});}catch{}
   if(d.type==="began"){try{window.RWCoachAudioSession?.shared?.handleInterruption?.("os_interruption");}catch{}}
   else{try{window.RWCoachAudioSession?.shared?.recover?.({reason:"os_interruption_ended"});}catch{}if(appLoaded){syncCoachWake();if(typeof scheduleClosedLoopRecovery==="function")scheduleClosedLoopRecovery("audio_interruption_ended");}}
 });

@@ -448,9 +448,27 @@
     });
   }
 
+  function parseRepTarget(target) {
+    const clean = String(target || "").trim();
+    const m = /^([1-9]\d{0,2})(?:\s*[-–]\s*([1-9]\d{0,2}))?$/.exec(clean);
+    if (!m) return null;
+    const low = Number(m[1]), high = m[2] ? Number(m[2]) : low;
+    if (!Number.isInteger(low) || !Number.isInteger(high) || high < low) return null;
+    return { low, high };
+  }
+
+  function pickVariant(pool, recentCues) {
+    if (!Array.isArray(recentCues)) return pool[0];
+    const recent = new Set(recentCues.slice(-3));
+    const chosen = pool.find(item => !recent.has(item.key)) || pool[0];
+    recentCues.push(chosen.key);
+    while (recentCues.length > 6) recentCues.shift();
+    return chosen;
+  }
+
   // Local, read-only coaching from the exact completed row. No transcript,
   // inference about bar speed, cross-exercise load transfer or plan edits.
-  function restBrief({next, previous, exercise, quiet=false, minimal=false, overCap=false}={}) {
+  function restBrief({next, previous, exercise, quiet=false, minimal=false, overCap=false, canIncrease=true, loadStep=null, recentCues=null}={}) {
     const e=next?.e, row=e?.sets?.[next?.si], prefix="Rest is over.";
     const pain=z=>z?.feedback?.effort==="pain";
     if (pain(previous)||pain(exercise)||pain(e)||e?.sets?.some(pain))
@@ -467,27 +485,65 @@
     const basis=e.loadBasis==="each"?" per hand":e.loadBasis==="total"?" total":"";
     const load=known(row)?", "+Number(row.w)+" "+units[row.u]+(e.assisted?" assistance":basis):"";
     const target=String(row.r||(warm?"":e.target?.reps)||"").trim();
-    const reps=/^[1-9]\d{0,2}(?:\s*[-–]\s*[1-9]\d{0,2})?$/.test(target)?" for "+target.replace(/\s*[-–]\s*/," to ")+" reps":"";
+    const targetRange=parseRepTarget(target);
+    const reps=targetRange?" for "+target.replace(/\s*[-–]\s*/," to ")+" reps":"";
     const line=prefix+" "+name+", "+(warm?"warm-up ":"")+"set "+ordinal+load+reps+".";
     if(e!==exercise||!previous?.done||previous.t!=="n"||warm||e.assisted||e.group||row.side||previous.side)return line;
     const index=e.sets.indexOf(previous);
     if(index<0 || index>=next.si)return line;
     const prior=e.sets.slice(0,index).filter(z=>z.done&&z.t==="n").at(-1);
-    const loss=Number(prior?.r)-Number(previous.r);
+    const unitWord=units[previous.u]||"";
+    const prevReps=Number(previous.r);
+    const loss=Number(prior?.r)-prevReps;
     if(known(prior)&&known(previous)&&previous.u===prior.u&&Number(prior.w)===Number(previous.w)&&
-       !prior.side&&Number.isInteger(loss)&&loss>=2&&Number(previous.r)>0)
-      return line+" You dropped "+loss+" reps at the same weight. Take another minute if you need it.";
-    // Same effort on matching work is a rhythm, not another reason to coach.
-    // Keep the count and target. Pain and a real rep drop take precedence.
+       !prior.side&&Number.isInteger(loss)&&loss>=2&&prevReps>0){
+      const picked=pickVariant([
+        {key:"drop_1",text:"You dropped "+loss+" reps at the same weight. Take another minute if you need it."},
+        {key:"drop_2",text:"Down "+loss+" reps from last set at "+Number(previous.w)+" "+unitWord+". Give yourself an extra minute to recover."},
+        {key:"drop_3",text:"You lost "+loss+" reps holding "+Number(previous.w)+" "+unitWord+". Rest another minute before going again."}
+      ],recentCues);
+      return line+" "+picked.text;
+    }
     const effortBand=z=>z?.feedback?.effort||(+z?.rpe>=9&&+z.rpe<=10?"hard":+z?.rpe>0&&+z.rpe<=6?"easy":null);
-    const rhythm=known(prior)&&known(previous)&&!prior.side&&prior.u===previous.u&&+prior.w===+previous.w&&
-      +prior.r>0&&+prior.r===+previous.r&&effortBand(prior)===effortBand(previous);
+    const inTarget=z=>targetRange&&Number(z?.r)>=targetRange.low&&Number(z?.r)<=targetRange.high;
+    const sameBand=effortBand(prior)===effortBand(previous);
+    const matchedLoad=known(prior)&&known(previous)&&!prior.side&&prior.u===previous.u&&+prior.w===+previous.w;
+    // Same effort on matching work (or two steady working sets cleanly inside the target range)
+    // is a rhythm, not another reason to coach. Pain and real rep drops take precedence.
+    const rhythm=matchedLoad&&((+prior.r>0&&+prior.r===prevReps&&sameBand)||(!effortBand(prior)&&!effortBand(previous)&&inTarget(prior)&&inTarget(previous)));
     if(minimal||rhythm)return line;
-    if(effortBand(previous)==="hard")
-      return line+" That was a hard set. Take another minute if you need it.";
-    if(effortBand(previous)==="easy"&&Number(previous.r)===Number(target)&&Number(target)>0&&
-       known(previous)&&known(row)&&previous.u===row.u&&Number(previous.w)===Number(row.w))
-      return line+" If this one feels just as easy, try the smallest increase next time.";
+    if(effortBand(previous)==="hard"){
+      const picked=pickVariant([
+        {key:"hard_1",text:"That was a hard set. Take another minute if you need it."},
+        {key:"hard_2",text:"Heavy effort there. Give yourself an extra minute to catch your breath."},
+        {key:"hard_3",text:"That pushed you close to the edge. Rest an extra minute before going again."}
+      ],recentCues);
+      return line+" "+picked.text;
+    }
+    const exTargetRange=parseRepTarget(e.target?.reps)||targetRange;
+    const comparableRow=known(previous)&&known(row)&&previous.u===row.u;
+    if(comparableRow&&exTargetRange&&prevReps>0&&prevReps<=exTargetRange.low-2&&!(matchedLoad&&Number(prior?.r)-prevReps>=2)){
+      const short=exTargetRange.low-prevReps;
+      const picked=pickVariant([
+        {key:"miss_1",text:"You were "+short+" reps short of "+exTargetRange.low+". Take an extra minute or lighten the next set slightly."},
+        {key:"miss_2",text:"That came up "+short+" reps under target. Rest an extra minute before trying again."}
+      ],recentCues);
+      return line+" "+picked.text;
+    }
+    const hitEasyTop=effortBand(previous)==="easy"&&exTargetRange&&prevReps>=exTargetRange.high&&(!targetRange||targetRange.low>=exTargetRange.low);
+    const beatTarget=effortBand(previous)!=="hard"&&exTargetRange&&prevReps>=exTargetRange.high+2&&(!targetRange||targetRange.low>=exTargetRange.low);
+    if((hitEasyTop||beatTarget)&&comparableRow&&Number(previous.w)===Number(row.w)){
+      if(!canIncrease){
+        return line+" That moved smoothly — stay at "+Number(previous.w)+" "+unitWord+" and add a rep or control the tempo.";
+      }
+      const step=Number.isFinite(Number(loadStep))&&Number(loadStep)>0?Number(loadStep):(previous.u==="kg"?2.5:5);
+      const picked=pickVariant([
+        {key:"up_1",text:"That moved smoothly — smallest jump up is "+step+" "+unitWord+" next time if you feel sharp."},
+        {key:"up_2",text:"Clean reps — bump up "+step+" "+unitWord+" next time, or add one rep first."},
+        {key:"up_3",text:"Strong set — you have room for "+step+" "+unitWord+" more next time."}
+      ],recentCues);
+      return line+" "+picked.text;
+    }
     return line;
   }
 
