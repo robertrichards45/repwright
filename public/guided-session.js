@@ -728,8 +728,8 @@ window.RWGuidedSession = (() => {
         headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
         body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity, adult:coachPrefs().adult, ...(cacheOnly?{cacheOnly:true}:{})}),
       });
-      globalThis.RWRecordVoiceDiagnostics?.(response,{op:cacheOnly?"guided-cache":"guided-voice",personality:scope.style,intensity:coachPrefs().intensity});
       if (cacheOnly && response.status===404) return null;
+      globalThis.RWRecordVoiceDiagnostics?.(response,{op:cacheOnly?"guided-cache":"guided-voice",personality:scope.style,intensity:coachPrefs().intensity});
       if (!response.ok || !audioReady() || signal.aborted || document.hidden) throw new Error("Voice request failed.");
       const blob = await response.blob();
       if (blob.size > (blob.type === "audio/wav" ? 2200000 : 1000000)) throw new Error("Voice cue is too large.");

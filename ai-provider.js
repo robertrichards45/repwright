@@ -74,7 +74,7 @@ function nativeAction(name, args) {
   return { tool: name.replace(/^beyondrep_/, ""), ...args };
 }
 
-async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage, timeoutMs = 50000, shortDialogue = false}, request = fetch) {
+async function requestCompletion(provider, {system, messages, maxTokens, json = false, tools = null, onUsage, timeoutMs = 50000, shortDialogue = false, retryAttempts = 1, retryDelayMs = 350}, request = fetch) {
   const headers = {"Content-Type":"application/json"};
   let body;
   if (provider.name === "openai") {
@@ -107,21 +107,48 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
   }
   const started = Date.now();
   let status = "failed", result;
+  const maxRetries = Math.max(0, Math.min(2, Number.isFinite(Number(retryAttempts)) ? Number(retryAttempts) : 1));
+  const baseDelay = Math.max(0, Math.min(2000, Number.isFinite(Number(retryDelayMs)) ? Number(retryDelayMs) : 350));
+  const parseRetryAfterMs = res => {
+    const raw = res?.headers?.get?.("retry-after");
+    if (!raw) return null;
+    const secs = Number(raw);
+    if (Number.isFinite(secs) && secs >= 0) return secs * 1000;
+    const when = Date.parse(raw);
+    return Number.isFinite(when) ? Math.max(0, when - Date.now()) : null;
+  };
+  const pause = ms => ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
   try {
     let response;
-    try {
-      response = await request(PROVIDER_URL[provider.name], {
-        method:"POST", headers, body:JSON.stringify(body), signal:AbortSignal.timeout(Math.max(5000, Math.min(120000, Number(timeoutMs) || 50000)))
-      });
-    } catch (err) {
-      const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError" || err.code === "ABORT_ERR");
-      if (timedOut) {
-        status = "timeout";
-        throw new ProviderError("The AI provider timed out. Try again.", 504);
+    const reqTimeout = Math.max(5000, Math.min(120000, Number(timeoutMs) || 50000));
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        response = await request(PROVIDER_URL[provider.name], {
+          method:"POST", headers, body:JSON.stringify(body), signal:AbortSignal.timeout(reqTimeout)
+        });
+      } catch (err) {
+        const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError" || err.code === "ABORT_ERR");
+        if (timedOut) {
+          status = "timeout";
+          throw new ProviderError("The AI provider timed out. Try again.", 504);
+        }
+        if (attempt < maxRetries) { await pause(baseDelay); continue; }
+        throw new ProviderError("The AI provider couldn’t be reached. Try again.", 502);
       }
-      throw new ProviderError("The AI provider couldn’t be reached. Try again.", 502);
+      if (response.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(response);
+        if (attempt < maxRetries && retryAfterMs !== null && retryAfterMs <= 3000) {
+          await pause(baseDelay === 0 ? 0 : Math.min(2000, Math.max(baseDelay, retryAfterMs)));
+          continue;
+        }
+        throw new ProviderError("The AI provider is rate-limited or out of quota. Try again later or check your API account.", 429);
+      }
+      if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < maxRetries) {
+        await pause(baseDelay);
+        continue;
+      }
+      break;
     }
-    if (response.status === 429) throw new ProviderError("The AI provider is rate-limited or out of quota. Try again later or check your API account.", 429);
     if (!response.ok) {
       // Keep the provider's status and error code (never the request or response text) so a rejection can be diagnosed.
       const code = await response.json().then(j => String(j?.error?.code || j?.error?.type || "").slice(0, 60)).catch(() => "");
