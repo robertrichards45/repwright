@@ -70,13 +70,28 @@ function speechModel(env = process.env) {
 }
 async function renderSpeech(provider, style, voice, input, request, options = {}) {
   const moment = P.contextFor(style, options.intensity, options.context || {}, options.adult === true);
+  const canRetry = !options.onChunk && !options.signal?.aborted;
+  const retryDelay = Math.max(0, Math.min(1000, Number.isFinite(Number(options.retryDelayMs)) ? Number(options.retryDelayMs) : 250));
+  const pause = () => retryDelay > 0 ? new Promise(resolve => setTimeout(resolve, retryDelay)) : Promise.resolve();
+  const isTransientHttpStatus = s => s === 502 || s === 503 || s === 504;
   if (provider?.name === "elevenlabs") {
     const id = voiceIdFor(provider, style, voice);
     if (!id) throw new Error("ElevenLabs voice ID is not configured for this personality.");
-    const result = await elevenLabsSpeech(provider, {
-      text: input, voiceId: id, intensity: moment.intensity, tags: options.emotionTags || moment.elevenTags || moment.tags,
-      signal: options.signal, request, onChunk: options.onChunk,
-    });
+    let result;
+    for (let attempt = 0; attempt <= (canRetry ? 1 : 0); attempt++) {
+      try {
+        result = await elevenLabsSpeech(provider, {
+          text: input, voiceId: id, intensity: moment.intensity, tags: options.emotionTags || moment.elevenTags || moment.tags,
+          signal: options.signal, request, onChunk: options.onChunk,
+        });
+        break;
+      } catch (err) {
+        const retryable = attempt === 0 && canRetry && err?.code !== "ABORT_ERR" &&
+          (isTransientHttpStatus(err?.status) || (!err?.status && err?.name !== "TimeoutError" && !String(err?.message || "").toLowerCase().includes("invalid audio")));
+        if (!retryable) throw err;
+        await pause();
+      }
+    }
     if (!result?.audio) throw new Error("ElevenLabs voice provider returned no audio.");
     options.onUsage?.({status:"completed", model:result.model, usage:{characters:result.characters}, latencyMs:result.latencyMs, voiceId:id, emotion: moment.emotion});
     return result.audio;
@@ -84,14 +99,41 @@ async function renderSpeech(provider, style, voice, input, request, options = {}
   const {speed,instructions,voice:selected} = speechPerformance(style,voice,options.intensity,options.adult,options.context);
   if ((options.model || speechModel()) === REALTIME_SPEECH_MODEL) {
     if (typeof WebSocket !== "function" && !options.connect) throw new Error("Realtime speech requires Node WebSocket support");
-    return realtimeSpeech(provider,{input,delivery:instructions,voice:selected,speed,onUsage:options.onUsage,onChunk:options.onChunk},options.connect);
+    const transientErrors = new Set([
+      "Realtime speech connection failed",
+      "Realtime speech connection closed early",
+      "Realtime speech connection could not send",
+    ]);
+    for (let attempt = 0; attempt <= (canRetry ? 1 : 0); attempt++) {
+      try {
+        return await realtimeSpeech(provider,{input,delivery:instructions,voice:selected,speed,onUsage:options.onUsage,onChunk:options.onChunk},options.connect);
+      } catch (err) {
+        const retryable = attempt === 0 && canRetry && transientErrors.has(String(err?.message || ""));
+        if (!retryable) throw err;
+        await pause();
+      }
+    }
   }
-  const response = await request("https://api.openai.com/v1/audio/speech", {
-    method:"POST",
-    headers:{Authorization:`Bearer ${provider.key}`, "Content-Type":"application/json"},
-    body:JSON.stringify({model:LEGACY_TTS, voice:selected, input, speed, instructions, response_format:"mp3"}),
-    signal:AbortSignal.timeout(12000),
-  });
+  let response;
+  for (let attempt = 0; attempt <= (canRetry ? 1 : 0); attempt++) {
+    try {
+      response = await request("https://api.openai.com/v1/audio/speech", {
+        method:"POST",
+        headers:{Authorization:`Bearer ${provider.key}`, "Content-Type":"application/json"},
+        body:JSON.stringify({model:LEGACY_TTS, voice:selected, input, speed, instructions, response_format:"mp3"}),
+        signal:AbortSignal.timeout(12000),
+      });
+    } catch (err) {
+      const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError" || err.code === "ABORT_ERR");
+      if (attempt === 0 && canRetry && !timedOut) { await pause(); continue; }
+      throw err;
+    }
+    if (!response.ok && isTransientHttpStatus(response.status) && attempt === 0 && canRetry) {
+      await pause();
+      continue;
+    }
+    break;
+  }
   if (!response.ok) throw new Error("Voice provider unavailable");
   const audio = Buffer.from(await response.arrayBuffer());
   // RW-VOICE.31: a provider answer that is not audio is a failure, so the phone falls back to its own voice.

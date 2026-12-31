@@ -85,7 +85,20 @@
     if (recovering) { mark("recovery-completed"); try { sessionStorage.removeItem(RETRY); } catch (_) {} }
     save();
   });
-  setTimeout(() => { if (!ready) { if (failed.length) recover("script:" + failed[0]); else showPanel("slow"); } }, WATCHDOG_MS);
+  let slowDeferred = false;
+  function checkWatchdog() {
+    if (ready) return;
+    if (failed.length) { recover("script:" + failed[0]); return; }
+    if (document.hidden) { slowDeferred = true; return; }
+    showPanel("slow");
+  }
+  setTimeout(checkWatchdog, WATCHDOG_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (slowDeferred && !document.hidden && !ready) {
+      slowDeferred = false;
+      setTimeout(checkWatchdog, 3000);
+    }
+  });
   window.addEventListener("pagehide", save);
 
   window.__brLaunch = Object.freeze({mark, log, isReady:() => ready, current:() => launch});
