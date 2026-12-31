@@ -3182,6 +3182,11 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
     if (e.detail && performance.now() < suppressUntil) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   root.addEventListener("contextmenu", e => { if (drag) e.preventDefault(); });
+  // Prevent native vertical scrolling once a touch drag (including 350ms long-press) is active,
+  // while keeping normal page scrolling intact before activation.
+  root.addEventListener("touchmove", e => {
+    if (drag?.active && e.cancelable) e.preventDefault();
+  }, { passive: false });
   root.addEventListener("pointerdown", e => {
     suppressUntil = 0;
     if (drag || !e.isPrimary || e.button !== 0) return;
@@ -3271,6 +3276,11 @@ function bindTabDrag(root, vertical, commit) {
     if (e.detail && performance.now() < suppressUntil) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   root.addEventListener("contextmenu", e => { if (drag) e.preventDefault(); });
+  // Prevent native vertical scrolling once a touch drag (including 350ms long-press) is active,
+  // while keeping normal page scrolling intact before activation.
+  root.addEventListener("touchmove", e => {
+    if (drag?.active && e.cancelable) e.preventDefault();
+  }, { passive: false });
   root.addEventListener("pointerdown", e => {
     suppressUntil = 0;
     if (drag || !e.isPrimary || e.button !== 0 || (vertical && !e.target.closest("[data-tab-grip]"))) return;
@@ -3364,12 +3374,12 @@ function openDashboardCustomizer() {
   const primaryLabels = Object.fromEntries(TODAY_PRIMARY_CARDS);
   const dlg = sheet(`<div class="stack dash-editor"><h3>Customize Today dashboard</h3>
     <p class="small mute">Drag the grips below (or drag cards directly on Home) to organize your screen, or hide sections you don't want. Changes save to your account.</p>
-    <div class="stack" style="gap:6px"><h4 style="margin:0">Top cards</h4><div id="todayPrimaryList" class="list" role="group" aria-label="Top Home cards"></div></div>
-    <div class="stack" style="gap:6px"><h4 style="margin:0">Dashboard cards</h4><div id="todayCustomList" class="list" role="group" aria-label="Dashboard cards"></div></div>
+    <div class="stack" style="gap:6px"><h4 style="margin:0">Top cards</h4><div id="todayPrimaryList" class="list" role="group" aria-label="Top Home cards" data-no-swipe></div></div>
+    <div class="stack" style="gap:6px"><h4 style="margin:0">Dashboard cards</h4><div id="todayCustomList" class="list" role="group" aria-label="Dashboard cards" data-no-swipe></div></div>
     <div class="row"><button type="button" class="btn sm ghost" id="todayCustomReset">Reset to default</button><button type="button" class="btn sm pri" data-act="close">Done</button></div></div>`);
   const primaryList = dlg.querySelector("#todayPrimaryList");
   const list = dlg.querySelector("#todayCustomList");
-  const gripHtml = label => `<span data-dash-grip aria-hidden="true" style="display:grid;place-items:center;min-width:44px;height:44px;touch-action:none;cursor:grab;user-select:none;font-size:22px" title="Drag to reorder ${esc(label)}">⠿</span>`;
+  const gripHtml = label => `<span data-dash-grip data-no-swipe aria-hidden="true" style="display:grid;place-items:center;min-width:44px;height:44px;touch-action:none;cursor:grab;user-select:none;font-size:22px" title="Drag to reorder ${esc(label)}">⠿</span>`;
   function draw() {
     const { order, hidden, primaryOrder } = todayLayout();
     primaryList.innerHTML = primaryOrder.map((id, idx) => `<div class="li" data-primary-row="${esc(id)}">

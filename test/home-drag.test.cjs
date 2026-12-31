@@ -163,3 +163,56 @@ test("tagTodayCard does not inject drag bar into empty reminder/goal host divs",
   assert.match(filledCard, /data-today-card="progress"/);
   assert.match(filledCard, /data-home-grip="progress"/);
 });
+
+test("long-press drag prevents native touchmove scrolling only once active, and customizer grips opt out of sheet swipe dismissal", async () => {
+  const h = createHarness();
+  const handlers = {};
+  const row = {
+    style: { cssText: "" },
+    isConnected: true,
+    dataset: { todayCard: "recovery" },
+    classList: { add() {}, remove() {} },
+    closest(sel) { return sel === "[data-today-card]" ? this : null; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 100 }),
+    setPointerCapture() {},
+    hasPointerCapture: () => false,
+    releasePointerCapture() {},
+  };
+  const row2 = { ...row, dataset: { todayCard: "progress" }, getBoundingClientRect: () => ({ left: 0, top: 120, width: 320, height: 100 }) };
+  const root = {
+    isConnected: true,
+    querySelectorAll: () => [row, row2],
+    addEventListener: (type, fn, opts) => { handlers[type] = { fn, opts }; },
+  };
+  h.api.bindHomeCardDrag(root, {
+    selector: "[data-today-card]",
+    attr: "todayCard",
+    gripSelector: "[data-home-grip]",
+    gripOnly: false,
+    getKeys: () => h.api.todayLayout().order,
+    commit: () => {},
+  });
+  assert.equal(handlers.touchmove?.opts?.passive, false, "touchmove listener must be non-passive");
+
+  // Before activation, touchmove must NOT prevent default scrolling
+  let preventedBefore = false;
+  handlers.pointerdown.fn({ isPrimary: true, button: 0, pointerId: 9, pointerType: "touch", clientX: 20, clientY: 20, target: row });
+  handlers.touchmove.fn({ cancelable: true, preventDefault() { preventedBefore = true; } });
+  assert.equal(preventedBefore, false, "normal scroll before 350ms hold must not be blocked");
+
+  // Once 350ms hold activates, touchmove MUST prevent native scrolling
+  await new Promise(r => setTimeout(r, 370));
+  let preventedAfter = false;
+  handlers.touchmove.fn({ cancelable: true, preventDefault() { preventedAfter = true; } });
+  assert.equal(preventedAfter, true, "active long-press drag must prevent native touchmove scrolling");
+  handlers.pointercancel.fn({ pointerId: 9 });
+
+  // Customize Today sheet lists and grips must declare data-no-swipe so dragging down never dismisses the sheet
+  const custStart = src.indexOf("function openDashboardCustomizer()");
+  const custEnd = src.indexOf("VIEWS.today =");
+  const custSrc = src.slice(custStart, custEnd);
+  assert.match(custSrc, /id="todayPrimaryList"[^>]*data-no-swipe/);
+  assert.match(custSrc, /id="todayCustomList"[^>]*data-no-swipe/);
+  assert.match(custSrc, /data-dash-grip\s+data-no-swipe/);
+});
+
