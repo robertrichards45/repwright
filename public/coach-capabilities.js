@@ -128,7 +128,8 @@ Actions (verified, never claim saved yourself):
 - navigate: photos (Progress Photos), workouts (saved workouts), train (Active workout / Rest timer), fuel (Water), settings (Settings → Reminders, Settings → Units). No camera/permission/private image reads.
 - settings: {"tool":"settings","changes":[{"key":"units","value":"kg"}]}; coachAutoApply false stops auto-apply.
 - body: {"tool":"body","action":"log|edit|delete|status","metric":"weight|waist|...","value":200,"unit":"lb"}.
-- schedule/plan_edit/plan_create/workout_edit/history_edit: days, travel, easier_today, missed, plans (group/setList/tempo/intervals), today's workout, or History.
+- schedule/plan_edit/plan_create/workout_edit/history_edit: days, travel, easier_today, missed, plans, today's workout, or History.
+Workout structures: plan_create/plan_edit support group (supersets/circuits), setList (ramps/pyramids/drop/AMRAP), tempo, and cardio intervals.
 - set/timer/workout/music/memory ({"tool":"memory","action":"remember","text":"..."})/profile/hydration/reminders/gym/autonomy/batch (up to 8 in order).
 Multi-part requests: emit each call in order. On failure, fix and retry before denying. Questions get answers, not mutations. Manual only: ${manual.join("; ")}.`;
   }
