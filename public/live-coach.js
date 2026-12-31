@@ -18,7 +18,8 @@ window.RWLiveCoach = (() => {
   const carried = {turns:[], at:0};
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, getReviewId, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, getReviewId, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach", responseTimeoutMs = 12000}) {
+    const LIVE_RESPONSE_TIMEOUT_MS = Number.isFinite(responseTimeoutMs) && responseTimeoutMs > 0 ? responseTimeoutMs : 12000;
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -173,6 +174,10 @@ window.RWLiveCoach = (() => {
           if(call===current&&current.outputSpeech&&!current.bargePaused&&audio.paused){
             current.audioRecoveryCount=(current.audioRecoveryCount||0)+1;
             current.stage="audio-recovery";
+            if(current.audioRecoveryCount>=2&&current.outputTranscript?.trim()){
+              status.textContent="Audio couldn’t play — Coach said: "+current.outputTranscript.trim().slice(0,260);
+              try{window.diagRecord?.("voice.playback",{op:"live-coach.audio",outcome:"text_fallback",cause:current.lastAudioEvent||"paused",class:"confirmed"});}catch{}
+            }
             void play(current);
           }
         },LIVE_AUDIO_RECOVERY_MS);
@@ -212,6 +217,21 @@ window.RWLiveCoach = (() => {
       status.textContent=current.inputSpeech?"Listening…":"Coach is thinking…";
       return true;
     }
+    function clearResponseWatchdog(current) {
+      if (current?.responseWatchdog) { clearTimeout(current.responseWatchdog); current.responseWatchdog = null; }
+    }
+    function armResponseWatchdog(current) {
+      clearResponseWatchdog(current);
+      if (call !== current || current.reconnectTimer != null) return;
+      current.responseWatchdog = setTimeout(() => {
+        current.responseWatchdog = null;
+        if (call !== current || current.outputSpeech || current.actionsDraining || current.reconnectTimer != null) return;
+        const waited = current.speechStoppedAt ? Date.now() - current.speechStoppedAt : LIVE_RESPONSE_TIMEOUT_MS;
+        current.speechStoppedAt = 0;
+        try { window.diagRecord?.("voice.no_response", { op: "live-coach.turn", outcome: "timeout", cause: "response_timeout", ms: waited, class: "confirmed" }); } catch {}
+        status.textContent = "Coach didn’t answer in time. Ask again, or log your set on screen.";
+      }, LIVE_RESPONSE_TIMEOUT_MS);
+    }
     function endSpeech(current,itemId){
       if(!current.inputSpeech || (current.lastInputItem && itemId!==current.lastInputItem))return;
       clearTimeout(current.bargeInTimer);current.bargeInTimer=null;
@@ -220,6 +240,7 @@ window.RWLiveCoach = (() => {
       if(current.bargeCandidate)current.bargeCandidate.stoppedAt=current.speechStoppedAt;
       current.speechHandoffUntil=current.speechStoppedAt+RECENT_SPEECH_MS;
       status.textContent="Coach is thinking…";
+      armResponseWatchdog(current);
       if(!current.actionsDraining)void drainChangeTools(current);
     }
     function reviewBargeTranscript(current,text){
@@ -1155,6 +1176,7 @@ window.RWLiveCoach = (() => {
         clearTimeout(previous.policyTimer);
         clearTimeout(previous.bargeInTimer);
         clearTimeout(previous.audioRecoveryTimer);
+        clearResponseWatchdog(previous);
         endServerCall(previous);
         previous.abort.abort();
         previous.stream?.getTracks().forEach(track => {try{track.stop();}catch{}});
@@ -1450,6 +1472,7 @@ window.RWLiveCoach = (() => {
       if (call !== current || current.reconnectTimer != null) return;
       current.interruption++;
       clearPendingInput(current);
+      clearResponseWatchdog(current);
       current.outputSpeech = false;
       current.awaitingSpeech = "start";
       current.outputResponseId = null;
@@ -1665,23 +1688,41 @@ window.RWLiveCoach = (() => {
             // Observe response IDs even during the outage. Receiving the same
             // response.created again never makes it eligible for recovery.
             const isNew = rememberResponseId(current.seenResponses,id);
-            if (isNew) current.activeResponseId = id;
+            if (isNew) {
+              current.activeResponseId = id;
+              current.responseHadOutput = false;
+              current.responseHadTool = false;
+            }
             if(isNew && recovery?.committed && current.reconnectTimer == null && !current.awaitingSpeech)
               rememberResponseId(recovery.replies,id);
             return;
           }
           if (data.type === "response.done") {
+            clearResponseWatchdog(current);
             const resp = data.response || {};
             const termStatus = resp.status || "completed";
             const termReason = resp.status_details?.reason || resp.status_details?.error?.code || null;
             current.lastResponseTermination = { responseId: resp.id || null, status: termStatus, reason: termReason, at: Date.now() };
-            if ((termStatus === "incomplete" || termStatus === "failed") && typeof window?.diagRecord === "function") {
-              try { window.diagRecord("live_coach.response_terminated", { op: "live-coach.response", outcome: termStatus, cause: termReason || "unknown", class: "confirmed" }); } catch {}
+            if (termStatus === "incomplete" || termStatus === "failed") {
+              current.speechStoppedAt = 0;
+              current.outputSpeech = false;
+              try { window.diagRecord?.("voice.response_failed", { op: "live-coach.response", outcome: termStatus, cause: termReason || "unknown", class: "confirmed" }); } catch {}
+              const partial = termStatus === "incomplete" ? String(current.outputTranscript || "").trim().slice(0, 220) : "";
+              status.textContent = partial
+                ? `Coach’s reply was cut short: ${partial} — ask again to finish.`
+                : "Coach couldn’t finish that reply. Ask again, or log your set on screen.";
+            } else if (termStatus === "completed" && !current.responseHadOutput && !current.responseHadTool && !current.bargePaused &&
+              (!Array.isArray(resp.output) || resp.output.length === 0)) {
+              current.speechStoppedAt = 0;
+              try { window.diagRecord?.("voice.no_response", { op: "live-coach.response", outcome: "empty_response", cause: "no_audio_or_tool", class: "confirmed" }); } catch {}
+              status.textContent = "Coach didn’t answer that turn. Ask again, or log your set on screen.";
             }
             if (current.activeResponseId === resp.id) current.activeResponseId = null;
             return;
           }
           if (data.type === "response.function_call_arguments.done") {
+            clearResponseWatchdog(current);
+            current.responseHadTool = true;
             queueChangeTool(current, data);
             return;
           }
@@ -1716,6 +1757,7 @@ window.RWLiveCoach = (() => {
           switch (data.type) {
             case "input_audio_buffer.speech_started":
               if(data.item_id && current.lastInputItem===data.item_id)break;
+              clearResponseWatchdog(current);
               current.waitForAnswer?.("");
               current.answerTranscript=null;
               current.inputTurn=(current.inputTurn||0)+1;
@@ -1740,6 +1782,8 @@ window.RWLiveCoach = (() => {
             case "output_audio_buffer.started":
               if(current.bargePaused && (current.inputSpeech || !data.response_id || data.response_id===current.bargedResponse))break;
               if (current.outputSpeech && (!recovery || current.outputResponseId === data.response_id)) break;
+              clearResponseWatchdog(current);
+              current.responseHadOutput = true;
               current.playbackEpoch=(current.playbackEpoch||0)+1;
               current.outputStartedAt = Date.now();
               current.outputResponseId = data.response_id;
@@ -1792,6 +1836,7 @@ window.RWLiveCoach = (() => {
               if(key&&current.seenOutputTranscripts.has(key))break;
               if(key){current.seenOutputTranscripts.add(key);if(current.seenOutputTranscripts.size>100)current.seenOutputTranscripts.delete(current.seenOutputTranscripts.values().next().value);}
               if(typeof data.transcript === "string" && (!current.outputTranscript || current.outputTranscript.length < data.transcript.length))current.outputTranscript=data.transcript;
+              current.responseHadOutput = true;
               actualRealtimeTurn("assistant",data.transcript);
               remember("assistant", data.transcript); saveTranscript("assistant",data.transcript,data.response_id); break;
             }

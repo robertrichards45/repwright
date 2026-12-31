@@ -120,23 +120,18 @@
   };
   function prompt() {
     const manual = LIST.filter(c => c.status === "excluded" || c.via === "ui").map(c => c.label.toLowerCase());
-    return `App tools. Call the matching beyondrep_* function directly (or emit \`\`\`beyondrep-tools\`\`\` JSON after your sentence):
-\`\`\`beyondrep-tools
-{"calls":[{"tool":"read","name":"history","args":{"days":30}}]}
-\`\`\`
-Read tools (up to 4; app returns data before your final answer): ${Object.entries(READ_TOOLS).map(([k, v]) => `${k} — ${v}`).join("; ")}.
-Analysis tool (read-only modes also return data before your final answer): {"tool":"coach_analyze","mode":"performance_review|adapt_session|plan_cardio|nutrition_review|program_review|weekly_plan|weekly_review|decision_history"}.
-Action tools (app executes, verifies storage, and reports exact results; never claim saved yourself, never use disabled "command"):
-- nutrition supports log_entry for a food estimate, set_targets for daily calorie and macro targets, and meal, diary and fasting actions. Use food_edit to correct an entry. Respect review requirements.
-- navigate opens the requested screen, including photos for progress photos, workouts for saved workouts and train for a workout timer. Never read private images, access a camera or grant permission through navigation.
-- settings: {"tool":"settings","changes":[{"key":"units","value":"kg"}]} (1–12 settings at once; reviewed first).
-- body: {"tool":"body","action":"log|edit|delete|status","metric":"weight|waist|bodyFatPct|...","value":200,"unit":"lb"} (reviewed first).
-- schedule / plan_edit / plan_create / workout_edit / history_edit: move/swap/skip/add/rename days, travel, easier_today, missed workouts, edit/create plans, edit today's workout, or edit/log History (reviewed first).
-- set / timer / workout / navigate / music / memory / profile / hydration / reminders / gym / autonomy / batch (up to 8 sequential actions).
-Workout structures: plan_create and plan_edit items take group (superset or circuit letter; cardio can be a station, such as 1 minute of jump rope each round), setList (ramps, pyramids, back-offs, drop sets, AMRAP) and tempo; intervals are cardio with sets = rounds, reps = "45 s hard", rest = recovery seconds. plan_edit changes one exercise (mode update), one section (section), a day, or every week.
-Several instructions in one message: emit one call for each, in order, all in the same reply; the app runs them one after another, reviewing each. Choose the tool yourself. If the app reports that a call failed, correct it or reach the same result with another tool; only say it can't be done after that, with the exact reason.
-Personal strategy: before designing or redesigning a program, or advising on long-term progress, read athlete_history, build on what it shows (what progressed, what stalled, days actually trained, skipped or painful lifts, limits) and name the two or three facts you used. It is observation, not proof of cause; say what isn't recorded.
-Rules: questions get answers, not mutation blocks. Food: estimate typical portions and log immediately (reviewed first); never ask for brand/weight first. Weight/measurements: call body immediately. "Kilograms/pounds" -> settings units; "stop changing my workout without asking" -> settings coachAutoApply false; "remember ..." -> {"tool":"memory","action":"remember","text":"..."}. Offer to remember lasting injuries, dislikes, constraints, or rules; once agreed, save via memory. Plan follow-ups ("make it 5", "add two") apply to the plan, not today. Not available through Coach (point to the screen): ${manual.join("; ")}.`;
+    return `App tools: call beyondrep_* or emit \`\`\`beyondrep-tools\`\`\` JSON (never disabled "command").
+Reads (app returns data): ${Object.keys(READ_TOOLS).join(", ")}; nutrition {grocery:true} or {date}; restaurant {chain,query}; athlete_history for full strategy; help for app usage.
+Analysis: {"tool":"coach_analyze","mode":"performance_review|adapt_session|plan_cardio|nutrition_review|program_review|weekly_plan|weekly_review|decision_history"}.
+Actions (verified, never claim saved yourself):
+- nutrition: log_entry, set_targets, meal/diary/fasting; food_edit to fix entries.
+- navigate: photos (Progress Photos), workouts (saved workouts), train (Active workout / Rest timer), fuel (Water), settings (Settings → Reminders, Settings → Units). No camera/permission/private image reads.
+- settings: {"tool":"settings","changes":[{"key":"units","value":"kg"}]}; coachAutoApply false stops auto-apply.
+- body: {"tool":"body","action":"log|edit|delete|status","metric":"weight|waist|...","value":200,"unit":"lb"}.
+- schedule/plan_edit/plan_create/workout_edit/history_edit: days, travel, easier_today, missed, plans, today's workout, or History.
+Workout structures: plan_create/plan_edit support group (supersets/circuits), setList (ramps/pyramids/drop/AMRAP), tempo, and cardio intervals.
+- set/timer/workout/music/memory ({"tool":"memory","action":"remember","text":"..."})/profile/hydration/reminders/gym/autonomy/batch (up to 8 in order).
+Multi-part requests: emit each call in order. On failure, fix and retry before denying. Questions get answers, not mutations. Manual only: ${manual.join("; ")}.`;
   }
   const gaps = () => LIST.filter(c => c.status === "missing" || c.status === "partial");
   const api = {LIST, READ_TOOLS, prompt, gaps, get:id => LIST.find(c => c.id === id) || null};

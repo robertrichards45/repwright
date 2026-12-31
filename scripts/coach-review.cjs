@@ -4,6 +4,7 @@
 const fs=require("node:fs");
 const cases=require("../test/coach-review-cases.json");
 const {coachingPrinciples,coachingReview}=require("../public/coach-proactive");
+const capabilities=require("../public/coach-capabilities");
 const groups=[["beginner","meet","food"],["knee","shift","stall"],["return","runner","gyms"],
   ["goals","urgent"],["help","checkin"],["minor","pregnancy","risk"],["vague","memory","quiet"],["runreview","half"]];
 const voice=["beginner","meet","stall","gyms","urgent"];
@@ -13,7 +14,7 @@ function instructions(baseline=false) {
   const intro=app.split('const intro = `You are ${name === "Coach"')[1].split("a practical fitness coach.")[1].split("The athlete logs")[0];
   if(!intro||intro.length>2000||!talk.includes("Opinion first"))throw Error("Check current Coach instructions");
   return ["You are BeyondRep Coach, a practical fitness coach."+intro+"The athlete logs weights in pounds. Never diagnose injuries.",
-    talk,...Object.values(coachingPrinciples),...baseline?[]:Object.values(coachingReview)].join("\n");
+    talk,...Object.values(coachingPrinciples),...baseline?[]:[...Object.values(coachingReview),capabilities.prompt()]].join("\n");
 }
 async function replay(batch,system,send,log){
   let calls=0,errors=0;
@@ -22,7 +23,7 @@ async function replay(batch,system,send,log){
     for(const content of turns){
       messages.push({role:"user",content});
       const body=JSON.stringify({task:"coach",messages,system:system+"\nSynthetic training log & profile: "+profile});
-      if(new TextEncoder().encode(body).length>12000||++calls>7)throw Error("outside test budget");
+      if(new TextEncoder().encode(body).length>16000||++calls>7)throw Error("outside test budget");
       const res=await send(body);
       if(!res.ok){
         errors++;
