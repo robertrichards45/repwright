@@ -591,6 +591,63 @@ for(const mode of ["transcript","tap"])test("a "+mode+" cannot confirm a replace
   assert.equal(pending,"replacement");
 });
 
+for(const decision of ["confirm","cancel"])test("beyondrep_review cannot "+decision+" a replacement review and unblocks normal live decisions",async()=>{
+  let pending=null,reviewCalls=0,offers=0;
+  const s=await liveSequence({
+    getReviewId:()=>pending,
+    pendingCommand:()=>pending?"Change the next set":null,
+    onUnifiedTool:async(name,args,meta)=>{
+      if(name==="beyondrep_review"){reviewCalls++;return {ok:true,saved:args.decision==="confirm",pending:false,text:args.decision==="confirm"?"Saved":"Cancelled"};}
+      offers++;pending="original";return {pending:true,text:"Review this change"};
+    },
+    changeTurn:async()=>({saved:false,text:"unused"})
+  });
+  s.speak("ask");
+  await s.tool("beyondrep_workout_edit","edit","reply");
+  await s.tool("beyondrep_schedule","dependent","reply");
+  s.speak("answer");
+  await s.tool("beyondrep_review","rev-stale","response",{decision,agreed:decision==="confirm"?"yes":"no"});
+  pending="replacement";
+  s.transcript("answer",decision==="confirm"?"yes":"no");
+  await new Promise(setImmediate);
+  assert.equal(s.output("rev-stale").saved,false);
+  assert.match(s.output("rev-stale").say,/review changed/i);
+  assert.equal(reviewCalls,0);
+  assert.equal(offers,1);
+  assert.equal(s.output("dependent").saved,false);
+  assert.equal(pending,"replacement");
+
+  // Happy path: beyondrep_review unblocks while pendingToolReview is true and passes live transcript + reviewId
+  let seenMeta=null;
+  let pending2=null,ranDependent=0;
+  const s2=await liveSequence({
+    getReviewId:()=>pending2,
+    pendingCommand:()=>pending2?"Change the next set":null,
+    onUnifiedTool:async(name,args,meta)=>{
+      if(name==="beyondrep_review"){
+        seenMeta=meta;
+        pending2=null;
+        return {ok:true,saved:args.decision==="confirm",pending:false,text:args.decision==="confirm"?"Saved":"Cancelled"};
+      }
+      if(name==="beyondrep_schedule"){ranDependent++;return {ok:true,saved:true,text:"Moved"};}
+      pending2="card-42";return {pending:true,text:"Review this change"};
+    },
+    changeTurn:async()=>({saved:false,text:"unused"})
+  });
+  s2.speak("ask2");
+  await s2.tool("beyondrep_workout_edit","edit2","reply2");
+  await s2.tool("beyondrep_schedule","dep2","reply2");
+  s2.speak("answer2");
+  await s2.tool("beyondrep_review","rev-ok","response2",{decision,agreed:decision==="confirm"?"yes":"cancel"});
+  s2.transcript("answer2",decision==="confirm"?"yes":"cancel");
+  await new Promise(setImmediate);
+  assert.equal(seenMeta?.reviewId,"card-42");
+  assert.equal(seenMeta?.talk?.[0]?.content,decision==="confirm"?"yes":"cancel");
+  assert.equal(s2.output("rev-ok").saved,decision==="confirm");
+  assert.equal(ranDependent,decision==="confirm"?1:0);
+  if(decision==="cancel")assert.match(s2.output("dep2").say,/Skipped/);
+});
+
 for(const mode of ["voice","tap"])test("one "+mode+" decision survives a second call ID and a simultaneous tap",async()=>{
   let pending,finish;
   const decisions=[];
