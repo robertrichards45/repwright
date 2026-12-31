@@ -24537,6 +24537,75 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
   }
 
+  const matchActiveExercises = (wantRaw, entries, preferred = null) => {
+    const list = (entries || []).filter(Boolean);
+    const want = String(wantRaw || "").trim().toLowerCase();
+    if (!want) return { match: null, ambiguous: [] };
+    const ca = typeof RWCoachActions !== "undefined" ? RWCoachActions : null;
+    const namesOf = e => {
+      const out = [String(e.name || "")];
+      const custom = typeof S !== "undefined" ? S?.exerciseNames?.[e.exId] : null;
+      if (custom) out.push(String(custom));
+      const cat = typeof exOf === "function" && e.exId ? exOf(e.exId) : null;
+      if (cat?.n) out.push(String(cat.n));
+      return out.filter(Boolean);
+    };
+    const pickFrom = hits => {
+      if (hits.length === 1) return { match: hits[0], ambiguous: [] };
+      if (hits.length > 1) {
+        const pref = preferred ? hits.find(e => e === preferred || (preferred.uid != null && e.uid === preferred.uid)) : null;
+        return pref ? { match: pref, ambiguous: [] } : { match: null, ambiguous: hits };
+      }
+      return null;
+    };
+    const exactHit = pickFrom(list.filter(e => namesOf(e).some(n => n.toLowerCase() === want)));
+    if (exactHit) return exactHit;
+    const norm = typeof ca?.normalize === "function" ? ca.normalize : (s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim());
+    const wantNorm = norm(want);
+    if (wantNorm) {
+      const normHit = pickFrom(list.filter(e => namesOf(e).some(n => norm(n) === wantNorm)));
+      if (normHit) return normHit;
+    }
+    const subHit = pickFrom(list.filter(e => namesOf(e).some(n => n.toLowerCase().includes(want) || (wantNorm && norm(n).includes(wantNorm)))));
+    if (subHit) return subHit;
+    const stemWord = w => {
+      if (w.endsWith("ss") || w.endsWith("us") || w.endsWith("is")) return w;
+      for (const suf of ["ches", "shes", "sses", "xes", "zes"]) if (w.endsWith(suf)) return w.slice(0, -2);
+      return w.endsWith("s") ? w.slice(0, -1) : w;
+    };
+    const stopWords = new Set(["the", "my", "a", "an", "of", "on", "with", "machine"]);
+    const toksOf = s => norm(s).replace(/[^a-z0-9 ]/g, " ").split(" ").filter(w => w && !stopWords.has(w)).map(stemWord);
+    const wantToks = toksOf(want);
+    if (wantToks.length) {
+      const tokHit = pickFrom(list.filter(e => namesOf(e).some(n => {
+        const have = new Set(toksOf(n));
+        return wantToks.every(w => have.has(w));
+      })));
+      if (tokHit) return tokHit;
+    }
+    if (typeof ca?.matchExercise === "function") {
+      const swapLib = typeof coachSwapLibrary === "function" ? coachSwapLibrary() : (typeof EX !== "undefined" && Array.isArray(EX) ? EX : []);
+      const byId = new Map(swapLib.map(x => [x.id, x]));
+      const activeIds = new Set(list.map(e => e.exId).filter(Boolean));
+      const activeLib = list.map((e, i) => {
+        const cat = byId.get(e.exId);
+        const aka = (typeof S !== "undefined" ? S?.exerciseNames?.[e.exId] : null) || cat?.aka;
+        return { ...(cat || {}), id: e.exId || `__active_${i}`, n: cat?.n || e.name || "", ...(aka ? { aka } : {}) };
+      });
+      const direct = ca.matchExercise(wantRaw, activeLib, [...activeIds]);
+      let matchedId = direct?.id;
+      if (!matchedId && swapLib.length) {
+        const libHit = ca.matchExercise(wantRaw, swapLib, [...activeIds]);
+        if (libHit && activeIds.has(libHit.id)) matchedId = libHit.id;
+      }
+      if (matchedId) {
+        const aliasHit = pickFrom(list.filter((e, i) => (e.exId || `__active_${i}`) === matchedId));
+        if (aliasHit) return aliasHit;
+      }
+    }
+    return { match: null, ambiguous: [] };
+  };
+
   if (c.tool === "timer") {
     const act = c.action || "status";
     const activeLeftSec = () => {
@@ -24778,14 +24847,20 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (matches.length > 1) return { ok: false, saved: false, needsInput: true, text: `More than one program matches "${c.reason}": ${matches.map(x => x.name).join(", ")}. Which one? Nothing changed.` };
       const match = matches[0];
       const prevId = S.activeProgramId, prevAlt = S.activeProgram, prevPrev = S.settings?.previousProgramId;
-      activateSavedProgramId(match.id);
-      await saveState(true);
-      const stored = await RWDB.get("kv", "state").catch(() => null);
-      const savedId = stored?.activeProgramId ?? stored?.activeProgram;
-      if (savedId !== match.id) {
+      const restoreProgramSwitch = () => {
         if (prevId !== undefined) S.activeProgramId = prevId; else delete S.activeProgramId;
         if (prevAlt !== undefined) S.activeProgram = prevAlt; else delete S.activeProgram;
         if (S.settings) S.settings.previousProgramId = prevPrev;
+      };
+      activateSavedProgramId(match.id);
+      try { await saveState(true); } catch {
+        restoreProgramSwitch();
+        return { ok: false, saved: false, text: "Couldn't save the program switch on this device. Nothing changed." };
+      }
+      const stored = await RWDB.get("kv", "state").catch(() => null);
+      const savedId = stored?.activeProgramId ?? stored?.activeProgram;
+      if (savedId !== match.id) {
+        restoreProgramSwitch();
         return { ok: false, saved: false, text: "Couldn't verify the program switch in storage." };
       }
       render();
@@ -25050,30 +25125,90 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         ? { ok: true, saved: true, verified: true, text: result.message }
         : { ok: false, saved: false, reason: result.reason, text: result.message || `Couldn't change the ${label}. Nothing changed.` };
     }
-    if (["set_note", "set_feedback", "add_set", "remove_set", "set_type", "set_load_basis", "unskip_exercise", "set_exercise_rest"].includes(c.action)) {
-      const mutateActive = async (mutator, verifyFn, successMsg) => {
+    if (["set_note", "set_feedback", "add_set", "remove_set", "set_type", "set_load_basis", "unskip_exercise", "set_exercise_rest", "pause", "resume"].includes(c.action)) {
+      const mutateActive = async (mutator, verifyFn, successMsg, unverifiedMsg = "Couldn't verify that workout change in storage. Check Plan.") => {
+        const originalWorkoutId = ACTIVE?.id ?? null;
         const attemptWrite = async () => {
-          const expected = guidedWorkoutKey(ACTIVE);
-          const draft = JSON.parse(JSON.stringify(ACTIVE));
+          const prevActive = ACTIVE;
+          if (!prevActive || (originalWorkoutId != null && prevActive.id !== originalWorkoutId)) {
+            return { ok: false, saved: false, text: "The active workout changed. Check Train before trying again." };
+          }
+          const draft = JSON.parse(JSON.stringify(prevActive));
           const err = mutator(draft);
           if (err) return { ok: false, saved: false, text: err };
-          const ok = await RWDB.compareAndPutActive(expected, draft);
-          if (!ok) return { ok: false, saved: false, stale: true, text: "Workout changed before saving. Try again." };
+          if (typeof RWDB?.compareAndPutActive === "function" && typeof guidedWorkoutKey === "function") {
+            const expected = guidedWorkoutKey(prevActive);
+            const ok = await RWDB.compareAndPutActive(expected, draft, { lease: () => ACTIVE === prevActive && guidedWorkoutKey(ACTIVE) === expected });
+            if (!ok) return { ok: false, saved: false, stale: true, text: "Workout changed before saving. Try again." };
+          } else {
+            const snap = JSON.parse(JSON.stringify(prevActive));
+            const mutateErr = mutator(prevActive);
+            if (mutateErr) return { ok: false, saved: false, text: mutateErr };
+            try { await saveActive(); } catch {
+              if (ACTIVE === prevActive) {
+                Object.keys(prevActive).forEach(k => delete prevActive[k]);
+                Object.assign(prevActive, snap);
+              }
+              return { ok: false, saved: false, text: "Couldn't save that workout change on this device. Nothing changed." };
+            }
+            const storedFallback = await RWDB.get("kv", "active").catch(() => null);
+            if (!storedFallback || !verifyFn(storedFallback, prevActive)) {
+              if (ACTIVE === prevActive) {
+                Object.keys(prevActive).forEach(k => delete prevActive[k]);
+                Object.assign(prevActive, snap);
+              }
+              return { ok: false, saved: false, reason: "unverified", text: unverifiedMsg };
+            }
+            render();
+            if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+            return { ok: true, saved: true, verified: true, text: typeof successMsg === "function" ? successMsg(storedFallback) : successMsg };
+          }
           const stored = await RWDB.get("kv", "active").catch(() => null);
-          if (!stored || !verifyFn(stored, draft)) return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify that workout change in storage. Check Plan." };
-          ACTIVE = stored;
+          if (!stored || (originalWorkoutId != null && stored.id !== originalWorkoutId) || !verifyFn(stored, draft)) {
+            return { ok: false, saved: false, reason: "unverified", text: unverifiedMsg };
+          }
+          if (ACTIVE === prevActive) ACTIVE = stored;
           render();
           if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
           return { ok: true, saved: true, verified: true, text: typeof successMsg === "function" ? successMsg(stored) : successMsg };
         };
+        const reloadSameWorkout = async () => {
+          const fresh = await RWDB.get("kv", "active").catch(() => null);
+          if (fresh && (originalWorkoutId == null || fresh.id === originalWorkoutId)) {
+            ACTIVE = fresh;
+            return true;
+          }
+          return false;
+        };
         if (window.RWCoachMultiStep?.withStaleRetry) {
           return window.RWCoachMultiStep.withStaleRetry(attemptWrite, {
-            reload: async () => { const fresh = await RWDB.get("kv", "active").catch(() => null); if (fresh) ACTIVE = fresh; },
+            reload: reloadSameWorkout,
             maxRetries: 1,
           });
         }
-        return attemptWrite();
+        const first = await attemptWrite();
+        if (first?.stale) {
+          if (await reloadSameWorkout()) return attemptWrite();
+          return { ok: false, saved: false, text: "The active workout changed. Check Train before trying again." };
+        }
+        return first;
       };
+      if (c.action === "pause") {
+        return mutateActive(
+          d => { d.pausedAt = d.pausedAt || Date.now(); return null; },
+          s => Boolean(s.pausedAt),
+          "Workout paused.",
+          "Couldn't verify workout pause in storage."
+        );
+      }
+      if (c.action === "resume") {
+        return mutateActive(
+          d => { delete d.pausedAt; return null; },
+          s => !s.pausedAt,
+          "Workout resumed.",
+          "Couldn't verify workout resume in storage."
+        );
+      }
       if (c.action === "set_note") {
         return mutateActive(
           d => { d.workoutNote = c.note; return null; },
@@ -25083,13 +25218,11 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       }
       const pickEx = (draft, includeSkipped = false) => {
         const list = (draft.exercises || []).filter(e => e && (includeSkipped || !e.skipped));
-        const want = String(c.exercise || "").trim().toLowerCase();
+        const want = String(c.exercise || "").trim();
         if (want) {
-          const exact = list.find(e => String(e.name || "").toLowerCase() === want);
-          if (exact) return { ex: exact };
-          const hits = list.filter(e => String(e.name || "").toLowerCase().includes(want));
-          if (hits.length === 1) return { ex: hits[0] };
-          if (hits.length > 1) return { error: `Multiple exercises match "${c.exercise}": ${hits.map(e => e.name).join(", ")}. Which one?` };
+          const hit = matchActiveExercises(want, list);
+          if (hit.match) return { ex: hit.match };
+          if (hit.ambiguous.length > 1) return { error: `Multiple exercises match "${c.exercise}": ${hit.ambiguous.map(e => e.name).join(", ")}. Which one?` };
           return { error: `Couldn't find "${c.exercise}" in today's workout.` };
         }
         if (includeSkipped) {
@@ -25219,42 +25352,24 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         );
       }
     }
-    if (c.action === "pause") {
-      ACTIVE.pausedAt = ACTIVE.pausedAt || Date.now();
-      await saveActive();
-      const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (!stored?.pausedAt) return { ok: false, saved: false, text: "Couldn't verify workout pause in storage." };
-      render();
-      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-      return { ok: true, saved: true, text: "Workout paused." };
-    }
-    if (c.action === "resume") {
-      delete ACTIVE.pausedAt;
-      await saveActive();
-      const stored = await RWDB.get("kv", "active").catch(() => null);
-      if (stored?.pausedAt) return { ok: false, saved: false, text: "Couldn't verify workout resume in storage." };
-      render();
-      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-      return { ok: true, saved: true, text: "Workout resumed." };
-    }
     if (c.action === "skip_exercise") {
       let targetIdx = -1, targetEx = null;
-      const wantName = String(c.exercise || "").trim().toLowerCase();
+      const wantName = String(c.exercise || "").trim();
       if (wantName) {
         const hasRemainingSets = e => !Array.isArray(e.sets) || !e.sets.length || e.sets.some(z => !z?.done);
         const allUnskipped = (ACTIVE.exercises || []).map((e, idx) => ({ e, idx })).filter(({ e }) => e && !e.skipped);
         const open = allUnskipped.filter(({ e }) => hasRemainingSets(e));
-        const exact = open.find(({ e }) => String(e.name || "").toLowerCase() === wantName);
-        if (exact) { targetIdx = exact.idx; targetEx = exact.e; }
-        else {
-          const hits = open.filter(({ e }) => String(e.name || "").toLowerCase().includes(wantName));
-          if (hits.length > 1) return { ok: false, saved: false, needsInput: true, text: `More than one exercise matches "${c.exercise}": ${hits.map(h => h.e.name).join(", ")}. Which one should I skip?` };
-          if (hits.length === 1) { targetIdx = hits[0].idx; targetEx = hits[0].e; }
-          else {
-            const doneMatch = allUnskipped.find(({ e }) => String(e.name || "").toLowerCase() === wantName || String(e.name || "").toLowerCase().includes(wantName));
-            if (doneMatch) return { ok: false, saved: false, text: `${doneMatch.e.name} is already completed in today's workout, so it stays in your log. Nothing changed.` };
-            return { ok: false, saved: false, text: `Couldn't find an unskipped "${c.exercise}" in today's workout. Nothing changed.` };
-          }
+        const hit = matchActiveExercises(wantName, open.map(o => o.e));
+        if (hit.match) {
+          const found = open.find(o => o.e === hit.match);
+          targetIdx = found.idx; targetEx = found.e;
+        } else if (hit.ambiguous.length > 1) {
+          return { ok: false, saved: false, needsInput: true, text: `More than one exercise matches "${c.exercise}": ${hit.ambiguous.map(e => e.name).join(", ")}. Which one should I skip?` };
+        } else {
+          const doneHit = matchActiveExercises(wantName, allUnskipped.map(o => o.e));
+          const doneOne = doneHit.match || doneHit.ambiguous[0];
+          if (doneOne) return { ok: false, saved: false, text: `${doneOne.name} is already completed in today's workout, so it stays in your log. Nothing changed.` };
+          return { ok: false, saved: false, text: `Couldn't find an unskipped "${c.exercise}" in today's workout. Nothing changed.` };
         }
       } else {
         const next = typeof nextOpenSet === "function" ? nextOpenSet() : null;
@@ -25837,14 +25952,11 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     // The exercise named: its exact name first; a partial name only when it fits one exercise (or the one up next).
     // "Correct my last set" means the set finished most recently, not the first exercise with a finished set.
     let ex = null;
-    const want = String(c.exercise || "").toLowerCase().trim();
+    const want = String(c.exercise || "").trim();
     if (want) {
-      ex = exercises.find(e => String(e.name).toLowerCase() === want) || null;
-      if (!ex) {
-        const hits = exercises.filter(e => String(e.name).toLowerCase().includes(want));
-        ex = hits.length === 1 ? hits[0] : hits.find(e => e === next?.e) || null;
-        if (!ex && hits.length > 1) return { ok: false, saved: false, text: `More than one exercise matches ${c.exercise}: ${hits.map(e => e.name).join(", ")}. Which one? Nothing was logged.` };
-      }
+      const hit = matchActiveExercises(want, exercises, next?.e || null);
+      if (hit.match) ex = hit.match;
+      else if (hit.ambiguous.length > 1) return { ok: false, saved: false, text: `More than one exercise matches ${c.exercise}: ${hit.ambiguous.map(e => e.name).join(", ")}. Which one? Nothing was logged.` };
     } else if (c.action === "correct") {
       let latest = -1;
       for (const e of exercises) for (const z of e.sets || []) if (z.done && (Number(z.at) || 0) >= latest) { latest = Number(z.at) || 0; ex = e; }
@@ -25893,7 +26005,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       (c.reps == null || String(savedSet.r) === String(c.reps)) &&
       (c.weight == null || String(savedSet.w) === String(c.weight)) &&
       (!c.unit || savedSet.u === c.unit) &&
-      (expectedRpe == null || String(savedSet.rpe) === expectedRpe)
+      (expectedRpe == null || String(savedSet.rpe) === expectedRpe) &&
+      (c.minutes == null || String(savedSet.min) === String(targetSet.min)) &&
+      (c.distance == null || String(savedSet.dist) === String(targetSet.dist)) &&
+      (c.hr == null || String(savedSet.hr) === String(targetSet.hr))
     );
     if (!valuesMatch) {
       try { diagRecord("coach.action_unverified", { op: "set-log", outcome: "readback-mismatch", class: "confirmed", stage: "persisted" }); } catch {}
@@ -27205,7 +27320,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (match.id === curId) return { ok: true, saved: false, text: `${label(match)} is already your active gym. Nothing changed.` };
     const previous = S.settings.activeGymId;
     S.settings.activeGymId = match.id;
-    await saveState(true);
+    try { await saveState(true); } catch {
+      S.settings.activeGymId = previous;
+      return { ok: false, saved: false, text: "Couldn't save the gym switch on this device. Nothing changed." };
+    }
     const stored = await RWDB.get("kv", "state").catch(() => null);
     if (stored?.settings?.activeGymId !== match.id) {
       S.settings.activeGymId = previous;
