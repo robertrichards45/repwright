@@ -20679,6 +20679,7 @@ function coachWorkoutContext(p) {
     reportedWarning:coachReportedWarning({note:ACTIVE.workoutNote})||ACTIVE.exercises.some(e=>e.skipped==="pain")||undefined,
     exercises:ACTIVE.exercises.filter(e => !e.skipped).map(e => ({
       name:e.name, target:coachProjectedTarget(e.target), equipmentMaximumToday:RWGuided.equipmentLoadLimit(e)||undefined,
+      setup:typeof setupLine==="function"?setupLine(e.exId)||undefined:undefined,
       feedback:coachProjectedFeedback(e.feedback),
       completed:e.sets.filter(z => z.done).map(z => ({reps:z.r, load:z.w, unit:z.u, effort:z.rpe, minutes:z.min, averageBpm:z.hr,
         distance:e.kind === "cardio" ? cardioDistance(e,z) : undefined, feedback:coachProjectedFeedback(z.feedback)})),
@@ -25235,7 +25236,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       }
       if (c.action === "archive_program" || c.action === "restore_program") {
         const wantArchived = c.action === "archive_program";
-        if (wantArchived && target.id === S.activeProgramId) return { ok: false, saved: false, text: `Switch away from "${target.name}" before archiving it.` };
+        if (wantArchived && (target.id === S.activeProgramId || target.id === S.activeProgram)) return { ok: false, saved: false, text: `Switch away from "${target.name}" before archiving it.` };
         const updated = { ...JSON.parse(JSON.stringify(target)), archived: wantArchived, archivedAt: wantArchived ? Date.now() : null };
         try {
           if (typeof RWDB.setSavedPlanArchived === "function") await RWDB.setSavedPlanArchived(target.id, wantArchived);
@@ -25245,12 +25246,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         if (!stored || Boolean(stored.archived) !== wantArchived) return { ok: false, saved: false, reason: "unverified", text: `Couldn't verify "${target.name}" status in storage.` };
         PROGS[target.id] = stored;
         render();
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
         return { ok: true, saved: true, verified: true, text: `${wantArchived ? "Archived" : "Restored"} "${target.name}".` };
       }
       if (c.action === "rename_program") {
         const expected = JSON.stringify(target);
         const updated = { ...JSON.parse(expected), name: c.newName };
-        const written = typeof RWDB.compareAndPutProgram === "function" ? await RWDB.compareAndPutProgram(target.id, expected, updated) : (await RWDB.put("programs", target.id, updated), true);
+        let written = false;
+        try {
+          written = typeof RWDB.compareAndPutProgram === "function" ? await RWDB.compareAndPutProgram(target.id, expected, updated) : (await RWDB.put("programs", target.id, updated), true);
+        } catch {
+          return { ok: false, saved: false, text: `Couldn't rename "${target.name}" on this device. Nothing changed.` };
+        }
         if (!written) return { ok: false, saved: false, stale: true, text: `"${target.name}" changed before renaming. Try again.` };
         const stored = await RWDB.get("programs", target.id).catch(() => null);
         if (!stored || stored.name !== c.newName) return { ok: false, saved: false, reason: "unverified", text: `Couldn't verify renaming "${target.name}" in storage.` };
@@ -25274,7 +25281,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         return { ok: true, saved: true, verified: true, text: `${want ? "Starred" : "Unstarred"} "${target.name}".` };
       }
       if (c.action === "delete_program") {
-        if (target.id === S.activeProgramId) return { ok: false, saved: false, text: `"${target.name}" is your active program. Switch to another program first before deleting it.` };
+        if (target.id === S.activeProgramId || target.id === S.activeProgram) return { ok: false, saved: false, text: `"${target.name}" is your active program. Switch to another program first before deleting it.` };
         const snap = JSON.stringify(target);
         await offerCoachChange(null, {
           title: `Delete program "${target.name}"`,
@@ -25282,12 +25289,29 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
           rows: [{ label: target.name, before: `${target.weeksTotal || "?"} weeks`, after: "Deleted (logged workout history stays)" }],
           major: true,
         }, async () => {
-          await RWDB.del("programs", target.id);
-          const still = await RWDB.get("programs", target.id).catch(() => true);
+          const persistedState = await RWDB.get("kv", "state").catch(() => null);
+          const activeId = persistedState?.activeProgramId ?? persistedState?.activeProgram ?? S.activeProgramId ?? S.activeProgram;
+          if (target.id === activeId || target.id === S.activeProgramId || target.id === S.activeProgram) {
+            return { ok: false, message: `"${target.name}" became your active program since this review was prepared. Switch away from it before deleting.` };
+          }
+          const persistedProg = await RWDB.get("programs", target.id).catch(() => undefined);
+          if (!persistedProg) return { ok: false, message: `"${target.name}" was already deleted.` };
+          if (JSON.stringify(persistedProg) !== snap) {
+            return { ok: false, message: `"${target.name}" changed since this review was prepared. Ask again if you still want to delete it.` };
+          }
+          try { await RWDB.del("programs", target.id); } catch {
+            return { ok: false, message: `Couldn't delete "${target.name}" on this device. Nothing changed.` };
+          }
+          const still = await RWDB.get("programs", target.id).catch(() => ({ _err: true }));
           if (still) return { ok: false, reason: "unverified", message: `Couldn't verify "${target.name}" was deleted from storage.` };
           delete PROGS[target.id];
           render();
-          return { ok: true, message: `Deleted saved program "${target.name}".` };
+          if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+          return {
+            ok: true,
+            message: `Deleted saved program "${target.name}".`,
+            undo: { type: "deleteProgram", programId: target.id, programName: target.name, before: snap },
+          };
         });
         return reviewed(`Prepared deleting saved program "${target.name}" for review.`);
       }
@@ -26399,8 +26423,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     if (["list_favorites", "add_favorite", "remove_favorite", "log_favorite"].includes(c.action)) {
       const N = window.RWNutrition;
+      const cleanList = raw => (N?.cleanFavorites ? N.cleanFavorites(raw) : (Array.isArray(raw) ? raw : []));
       const curFavs = await RWDB.get("kv", "foodFavorites").catch(() => null) || (typeof FAVS !== "undefined" ? FAVS : null) || [];
-      const list = Array.isArray(curFavs) ? curFavs : [];
+      const list = cleanList(curFavs);
       if (c.action === "list_favorites") {
         return {
           ok: true, saved: false, data: list,
@@ -26413,12 +26438,21 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         if (list.some(f => String(f?.name || "").trim().toLowerCase() === qf)) {
           return { ok: true, saved: false, text: `"${c.foodName}" is already in your favorite foods.` };
         }
-        const fav = { id: typeof uid === "function" ? uid() : `fav_${Date.now()}`, name: c.foodName, cal: c.calories ?? 0, protein: c.protein ?? 0, carbs: c.carbs ?? 0, fat: c.fat ?? 0, addedAt: Date.now() };
-        const nextFavs = N?.cleanFavorites ? N.cleanFavorites([...list, fav]) : [...list, fav];
+        const fav = { id: typeof uid === "function" ? uid() : `fav_${Date.now()}`, name: c.foodName, cal: Number(c.calories ?? 0), protein: Number(c.protein ?? 0), carbs: Number(c.carbs ?? 0), fat: Number(c.fat ?? 0), addedAt: Date.now() };
+        let alreadyPresent = false;
+        const mergeAdd = cur => {
+          const curClean = cleanList(cur);
+          if (curClean.some(f => String(f?.name || "").trim().toLowerCase() === qf)) {
+            alreadyPresent = true;
+            return curClean;
+          }
+          return cleanList([fav, ...curClean]);
+        };
         try {
-          if (typeof RWDB.updateFoodFavorites === "function") await RWDB.updateFoodFavorites(() => nextFavs);
-          else await RWDB.put("kv", "foodFavorites", nextFavs);
+          if (typeof RWDB.updateFoodFavorites === "function") await RWDB.updateFoodFavorites(mergeAdd);
+          else await RWDB.put("kv", "foodFavorites", mergeAdd(list));
         } catch { return { ok: false, saved: false, text: "Couldn't save favorite food on this device." }; }
+        if (alreadyPresent) return { ok: true, saved: false, text: `"${c.foodName}" is already in your favorite foods.` };
         const storedFavs = await RWDB.get("kv", "foodFavorites").catch(() => null);
         if (!Array.isArray(storedFavs) || !storedFavs.some(f => String(f?.name || "").trim().toLowerCase() === qf)) {
           return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the favorite food in storage." };
@@ -26427,16 +26461,20 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         render();
         return { ok: true, saved: true, verified: true, text: `Added "${c.foodName}" to your favorite foods.` };
       }
-      const matchFav = list.find(f => String(f?.name || "").trim().toLowerCase() === qf) || list.find(f => String(f?.name || "").toLowerCase().includes(qf));
-      if (!matchFav) return { ok: false, saved: false, text: `Couldn't find "${c.foodName}" in your favorite foods.` };
+      const exactFavs = list.filter(f => String(f?.name || "").trim().toLowerCase() === qf);
+      const favHits = exactFavs.length ? exactFavs : list.filter(f => String(f?.name || "").toLowerCase().includes(qf));
+      if (!favHits.length) return { ok: false, saved: false, text: `Couldn't find "${c.foodName}" in your favorite foods.` };
+      if (favHits.length > 1) return { ok: false, saved: false, needsInput: true, text: `Multiple favorite foods match "${c.foodName}": ${favHits.slice(0, 6).map(f => f.name).join(", ")}. Which one?` };
+      const matchFav = favHits[0];
       if (c.action === "remove_favorite") {
-        const nextFavs = list.filter(f => f !== matchFav && f.id !== matchFav.id);
+        const matchKey = String(matchFav.name || "").trim().toLowerCase();
+        const mergeRemove = cur => cleanList(cur).filter(f => !(f?.id === matchFav.id || String(f?.name || "").trim().toLowerCase() === matchKey));
         try {
-          if (typeof RWDB.updateFoodFavorites === "function") await RWDB.updateFoodFavorites(() => nextFavs);
-          else await RWDB.put("kv", "foodFavorites", nextFavs);
+          if (typeof RWDB.updateFoodFavorites === "function") await RWDB.updateFoodFavorites(mergeRemove);
+          else await RWDB.put("kv", "foodFavorites", mergeRemove(list));
         } catch { return { ok: false, saved: false, text: "Couldn't remove favorite food on this device." }; }
         const storedFavs = await RWDB.get("kv", "foodFavorites").catch(() => null);
-        if (!Array.isArray(storedFavs) || storedFavs.some(f => f?.id === matchFav.id && f?.name === matchFav.name)) {
+        if (!Array.isArray(storedFavs) || storedFavs.some(f => f?.id === matchFav.id || String(f?.name || "").trim().toLowerCase() === matchKey)) {
           return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify removing the favorite food in storage." };
         }
         if (typeof FAVS !== "undefined") FAVS = storedFavs;
@@ -27811,8 +27849,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         continue;
       }
       const r = await coachExecuteUnifiedTool(sub.tool, sub);
-      results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, pending: !!r.pending, question: !!r.question || !!r.needsInput, text: r.text });
-      if (r.ok && r.pending) waiting = "review";
+      results.push({ tool: sub.tool, ok: !!r.ok, saved: !!r.saved, pending: !!r.pending, screenOwned: r.screenOwned === true, question: !!r.question || !!r.needsInput, text: r.text });
+      if (r.ok && r.pending) waiting = r.screenOwned === true ? "on-screen step" : "review";
       else if (r.question || r.needsInput) waiting = "question";
       else if (!r.ok) waiting = "failed step";
     }
@@ -30473,6 +30511,22 @@ const COACH_UNDO = {
     try { await saveState(true); } catch { return {ok:false, message:"The old name couldn’t be saved on this device."}; }
     applyExerciseNames(); render();
     return {ok:true, message:"Put the previous exercise name back."};
+  },
+  async deleteProgram(u) {
+    const existing = await RWDB.get("programs", u.programId).catch(() => ({ _err: true }));
+    if (existing) return {ok:false, message:`"${u.programName || "That program"}" already exists again, so I left it as it is.`};
+    const prev = JSON.parse(u.before);
+    try { await RWDB.put("programs", u.programId, prev); } catch {
+      return {ok:false, message:"Couldn’t restore that program on this device. Check Saved programs."};
+    }
+    const stored = await RWDB.get("programs", u.programId).catch(() => null);
+    if (!stored || stored.id !== u.programId) {
+      return {ok:false, reason:"unverified", message:"I couldn’t verify the program was restored. Check Saved programs."};
+    }
+    PROGS[u.programId] = stored;
+    render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return {ok:true, message:`Restored saved program "${stored.name || u.programName || "program"}".`};
   },
   async exerciseSetup(u) {
     const normSetup = x => {
