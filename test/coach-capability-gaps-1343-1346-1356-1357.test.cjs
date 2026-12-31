@@ -130,4 +130,19 @@ test("#1343: analyzeRunningAndForm flags all-hard / zero-Zone-2 run skew and ana
   assert.ok(run.injuryRisks.some(r => /no easy Zone 2 runs/i.test(r)));
   assert.match(run.summary, /Zone 2/i);
   assert.match(coachingPrinciples.analysis, /never answer analysis requests with questions alone/i);
+
+  // Sparse intensity coverage (1 rated hard run + 7 unrated runs) must NOT claim all runs were high-effort
+  const sparseRuns = Array.from({ length: 8 }, (_, i) => ({
+    start: fx.nowMs - (i + 1) * 86400000,
+    exercises: [{
+      kind: "cardio",
+      name: "Outdoor run",
+      distanceUnit: "mi",
+      sets: [{ done: true, min: 28, dist: 3, ...(i === 0 ? { rpe: 9 } : {}) }],
+    }],
+  }));
+  const sparse = CI.analyzeRunningAndForm({ sessions: sparseRuns, now: fx.nowMs });
+  assert.equal(sparse.intensityDistribution.observedIntensityRuns, 1);
+  assert.equal(sparse.intensityDistribution.allHardIntensity, false);
+  assert.equal(sparse.injuryRisks.length, 0);
 });

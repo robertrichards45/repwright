@@ -1260,13 +1260,19 @@
     const recentHrs = recent14.filter(r => r.hr != null).map(r => r.hr);
     const avgRpe = recentRpes.length ? Math.round((recentRpes.reduce((a, b) => a + b, 0) / recentRpes.length) * 10) / 10 : null;
     const avgHr = recentHrs.length ? Math.round(recentHrs.reduce((a, b) => a + b, 0) / recentHrs.length) : null;
+    const observedIntensityRuns = recent14.filter(r => r.rpe != null || r.hr != null).length;
     const hardRuns = recent14.filter(r => (r.rpe != null && r.rpe >= 8) || (r.rpe == null && r.hr != null && r.hr >= 160)).length;
     const easyRuns = recent14.filter(r => (r.rpe != null && r.rpe <= 6) || (r.rpe == null && r.hr != null && r.hr <= 145)).length;
-    const allHardIntensity = recent14.length >= 2 && easyRuns === 0 && (hardRuns / recent14.length >= 0.75 || (avgRpe != null && avgRpe >= 8));
+    const allHardIntensity = recent14.length >= 2 && observedIntensityRuns >= 2 && (observedIntensityRuns / recent14.length >= 0.75) && easyRuns === 0 && (hardRuns / observedIntensityRuns >= 0.75 || (recentRpes.length >= 2 && avgRpe != null && avgRpe >= 8));
 
     const injuryRisks = [];
     if (volumeSpikePct > 20) injuryRisks.push(`14-day running load jumped +${volumeSpikePct}% vs the prior 14 days (>20% increases overuse risk); hold or trim volume 10% this week.`);
-    if (allHardIntensity) injuryRisks.push(`All ${recent14.length} recent runs were high-effort (${avgRpe != null ? `avg RPE ${avgRpe}` : ""}${avgRpe != null && avgHr != null ? ", " : ""}${avgHr != null ? `avg HR ${avgHr} bpm` : ""}) with no easy Zone 2 runs — running every session hard stalls aerobic endurance and raises overuse risk; make ~80% of weekly running conversational Zone 2 (RPE 4–5) and keep at most 1 quality session per week.`);
+    if (allHardIntensity) {
+      const scopeLabel = observedIntensityRuns === recent14.length
+        ? `All ${recent14.length} recent runs`
+        : `${hardRuns} of ${observedIntensityRuns} intensity-logged recent runs (${recent14.length} total)`;
+      injuryRisks.push(`${scopeLabel} were high-effort (${avgRpe != null ? `avg RPE ${avgRpe}` : ""}${avgRpe != null && avgHr != null ? ", " : ""}${avgHr != null ? `avg HR ${avgHr} bpm` : ""}) with no easy Zone 2 runs — running every session hard stalls aerobic endurance and raises overuse risk; make ~80% of weekly running conversational Zone 2 (RPE 4–5) and keep at most 1 quality session per week.`);
+    }
     if (hasPain) injuryRisks.push(`Recorded pain/soreness watchout (${painFlags[0]?.detail || "recovery check-in pain flag"}) — prioritize recovery and clinician guidance if sharp or persistent.`);
 
     const summary = [
@@ -1282,10 +1288,10 @@
       ok: true,
       hasData: runs.length > 0,
       loggedRuns: runs.length,
-      recent14d: { runs: recent14.length, miles: recentMi, minutes: recentMin, avgPaceMinPerMi, avgRpe, avgHr, hardRuns, easyRuns },
+      recent14d: { runs: recent14.length, miles: recentMi, minutes: recentMin, avgPaceMinPerMi, avgRpe, avgHr, observedIntensityRuns, hardRuns, easyRuns },
       prior14d: { runs: prior14.length, miles: priorMi, minutes: priorMin },
       volumeSpikePct,
-      intensityDistribution: { recentRuns: recent14.length, avgRpe, avgHr, hardRuns, easyRuns, allHardIntensity },
+      intensityDistribution: { recentRuns: recent14.length, observedIntensityRuns, avgRpe, avgHr, hardRuns, easyRuns, allHardIntensity },
       painFlags,
       injuryRisks,
       formCues,
