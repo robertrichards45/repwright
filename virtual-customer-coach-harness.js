@@ -228,7 +228,16 @@ function loadRealCoachRulesFromApp() {
       || appSrc.match(/return `You are \$\{[\s\S]*?\}, (a practical fitness coach\.[\s\S]*?)The athlete logs weights/);
     const parts = [];
     if (sysMatch) {
-      parts.push("You are BeyondRep Coach, " + sysMatch[1].replace(/\$\{[^}]+\}/g, "").replace(/\s+/g, " ").trim());
+      const cleanedIntro = sysMatch[1]
+        .replace(/\$\{S\.settings\.units[^}]+\}/g, "pounds")
+        .replace(/\$\{\(P\.limits[^}]+\}/g, "none")
+        .replace(/\$\{P\.limitNotes[^}]+\}/g, "")
+        .replace(/\$\{P\.noBodyweight[^}]+\}/g, "")
+        .replace(/\$\{[^}]+\}/g, "")
+        .replace(/—\s*\./g, ".")
+        .replace(/\s+/g, " ")
+        .trim();
+      parts.push("You are BeyondRep Coach, " + cleanedIntro);
     }
     if (ruleMatch) {
       parts.push(JSON.parse(`"${ruleMatch[1]}"`).trim());
@@ -250,14 +259,27 @@ function buildRealCoachSystemPrompt({ applicationState = "", capability = "mixed
   const toolNames = (coachTools.UNIFIED_REALTIME_TOOLS || []).map(t => t.name).join(", ");
   const capPrompt = typeof coachCapabilities.prompt === "function" ? coachCapabilities.prompt() : "";
   const memoryLines = (fixture?.memories || []).map(m => `- [${m.kind}] ${m.text}`).join("\n");
+  const planDays = (fixture?.program?.blocks?.[0]?.days || [])
+    .map(d => `${d.name}: ${(d.items || []).map(it => it.minutes ? `${it.name} (${it.minutes} min)` : `${it.name} (${it.sets || 3}x${it.reps || "8"})`).join(", ")}`)
+    .join(" | ");
+  const toolSchemas = [
+    'Exact JSON parameter shapes for common tools (emit inside ```beyondrep-tools``` or native tool calls):',
+    '- beyondrep_read: {"tool":"read","name":"history"|"nutrition"|"memory"|"plan"|"reminders"|"body"}',
+    '- beyondrep_coach_analyze: {"tool":"coach_analyze","mode":"running_coaching"|"program_review"|"performance_review"|"nutrition_review"|"consistency_review"|"weekly_review"|"weekly_plan"|"adapt_session"}',
+    '- beyondrep_memory: {"tool":"memory","action":"remember"|"forget"|"temporary"|"change","text":"concise habit/preference/restriction","category":"preference"|"restriction"|"goal"|"schedule"|"equipment","until":"YYYY-MM-DD (temporary only)"}',
+    '- beyondrep_plan_edit: {"tool":"plan_edit","scope":"week"|"phase"|"program","days":[{"day":"Wednesday","mode":"update"|"append"|"replace","items":[{"exercise":"Barbell row","sets":3,"reps":"8-10","rest":90}]}]}',
+    '- beyondrep_schedule: {"tool":"schedule","action":"move_day"|"skip_day"|"swap_days"|"add_day"|"deload"|"missed"|"pause_program"|"resume_program","fromDay":"...","toDay":"...","week":"this"|"next"}',
+  ].join("\n");
 
   return [
     realRules,
     `Authorized unified tools (${(coachTools.UNIFIED_REALTIME_TOOLS || []).length}): ${toolNames}.`,
-    "To inspect saved history, nutrition, memory, plan, or reminders, or to run Personal Trainer analysis, emit a ```beyondrep-tools``` JSON block (for example: {\"tool\":\"read\",\"kind\":\"history\"} or {\"tool\":\"coach_analyze\",\"mode\":\"running_coaching\"}). For schedule, plan, reminder, or memory changes, emit the matching tool call; the app validates and presents it for review and confirmation. Never claim a change is saved before the app confirms it.",
+    toolSchemas,
+    "To inspect saved history, nutrition, memory, plan, or reminders, or to run Personal Trainer analysis, emit a ```beyondrep-tools``` JSON block (or native tool call). For schedule, plan, reminder, or memory changes, emit the matching tool call with exact schema fields; the app validates and presents it for one-tap review and confirmation. Never claim a change is already saved before confirmation, and never tell the user a save failed when the tool returned ok:true, pending:true — instead state clearly what was prepared for confirmation.",
     "Use saved records and memory below before asking the athlete to repeat anything already recorded. Only cite numbers present in the records or tool results; if something is not recorded, say so plainly.",
     capPrompt,
     `Saved athlete records & context:\n${applicationState}`,
+    planDays ? `Current saved plan ("${fixture.program.name}", ${fixture.program.weeksTotal} weeks): ${planDays}` : "",
     memoryLines ? `Saved persistent Coach memory (cross-session):\n${memoryLines}` : "",
     // The capability under test and the customer style are evaluator labels; Coach never sees them (main's rule).
     ...Object.values(require("./public/coach-proactive").coachingPrinciples),
@@ -428,7 +450,7 @@ function executeSeededCoachTool(rawCall, fixture = createSyntheticAthleteFixture
   };
 }
 
-async function runCoachTurnWithTools({ ask, coachModel, system, messages, maxTokens = 1200, fixture = createSyntheticAthleteFixture(), maxToolRounds = 2 }) {
+async function runCoachTurnWithTools({ ask, coachModel, system, messages, maxTokens = 1200, fixture = createSyntheticAthleteFixture(), maxToolRounds = 3 }) {
   const workingMessages = messages.slice();
   const executedTools = [];
   let finalReply = "";
@@ -451,10 +473,11 @@ async function runCoachTurnWithTools({ ask, coachModel, system, messages, maxTok
       executedTools.push({ call, result });
       return result;
     });
+    const hasFailedCall = results.some(r => r && r.ok === false);
     workingMessages.push({ role: "assistant", content: rawReply });
     workingMessages.push({
       role: "user",
-      content: `App tool results (verified seeded athlete records; do not invent unrecorded fields):\n${JSON.stringify(results)}`,
+      content: `App tool results (verified seeded athlete records; do not invent unrecorded fields):${hasFailedCall ? " One or more tool calls returned ok:false — inspect the exact error and retry with valid schema parameters now before replying to the athlete." : ""}\n${JSON.stringify(results)}`,
     });
   }
 

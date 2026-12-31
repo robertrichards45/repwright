@@ -1221,8 +1221,10 @@
     }
 
     if (shortName === "memory") {
-      const action = String(args.action || "").trim().toLowerCase();
-      const text = cleanStr(args.text, 240);
+      const MEMORY_ACTION_ALIASES = { save: "remember", add: "remember", store: "remember", record: "remember", delete: "forget", remove: "forget", update: "change", edit: "change" };
+      const rawAction = String(args.action || "").trim().toLowerCase();
+      const action = MEMORY_ACTION_ALIASES[rawAction] || rawAction;
+      const text = cleanStr(args.text ?? args.note ?? args.content, 240);
       if (!MEMORY_ACTIONS.includes(action) || !text) return { ok: false, error: "Memory action and text required." };
       // An end date that isn't YYYY-MM-DD is refused, not dropped: dropped, "until Friday" saved a note that never ends.
       const untilRaw = args.until == null ? "" : String(args.until).trim();
