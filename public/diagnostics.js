@@ -214,8 +214,13 @@
       let it = issues.get(fp);
       if (!it) issues.set(fp, it = {id:fp, code:ev.code, label:(CODES[ev.code] || CODES["app.unknown"])[2], feature:ev.feature, severity:ev.severity,
         stage:ev.stage || ev.lastStage || null, op:ev.op || null, first:ev.at, last:ev.at, count:0, recovered:0,
-        testers:new Set(), builds:new Set(), devices:new Set(), envs:new Set(), samples:[]});
-      it.count++; if (ev.class === "recovered" || ev.recovered === true) it.recovered++;
+        testers:new Set(), builds:new Set(), devices:new Set(), envs:new Set(), samples:[], _scopes:new Map()});
+      it.count++;
+      if (ev.class === "recovered" || ev.recovered === true) it.recovered++;
+      else {
+        const scopeKey = [ev.tester || "", ev.session || "", ev.build || ""].join("|");
+        it._scopes.set(scopeKey, Math.max(it._scopes.get(scopeKey) || 0, ev.at));
+      }
       it.first = Math.min(it.first, ev.at); it.last = Math.max(it.last, ev.at);
       if (SEV_RANK[ev.severity] > SEV_RANK[it.severity]) it.severity = ev.severity;
       if (ev.tester) it.testers.add(ev.tester); if (ev.build) it.builds.add(ev.build);
@@ -226,12 +231,26 @@
       const st = statuses[it.id] || {};
       // A resolved issue that happens again after it was resolved is reopened (a returning failure).
       const returned = st.status === "resolved" && st.at && it.last > st.at;
-      const automaticRecovery = recoveryEvents
-        .filter(ev => ev.at >= it.last && Array.isArray(ev.recoveryCodes) && ev.recoveryCodes.includes(it.code))
-        .sort((a, b) => b.at - a.at)[0] || null;
+      // Only auto-resolve transient single/matched-scope issues when every affected (tester, session, build)
+      // has a verified recovery.succeeded event at or after its last failure; never auto-resolve voice.cutoff.
+      let automaticRecovery = null;
+      if (it.code !== "voice.cutoff" && it._scopes.size > 0) {
+        let latestMatch = null, allScopesRecovered = true;
+        for (const [scopeKey, scopeLastAt] of it._scopes.entries()) {
+          const match = recoveryEvents
+            .filter(ev => ev.at >= scopeLastAt &&
+              [ev.tester || "", ev.session || "", ev.build || ""].join("|") === scopeKey &&
+              Array.isArray(ev.recoveryCodes) && ev.recoveryCodes.includes(it.code))
+            .sort((a, b) => b.at - a.at)[0] || null;
+          if (!match) { allScopesRecovered = false; break; }
+          if (!latestMatch || match.at > latestMatch.at) latestMatch = match;
+        }
+        if (allScopesRecovered) automaticRecovery = latestMatch;
+      }
       const autoResolved = !returned && !st.status && !!automaticRecovery;
       const status = returned ? "reopened" : st.status || (autoResolved ? "resolved" : "new");
-      return {...it, testers:it.testers.size, builds:[...it.builds].sort(), devices:[...it.devices].sort(), envs:[...it.envs].sort(),
+      const {_scopes, ...cleanIssue} = it;
+      return {...cleanIssue, testers:it.testers.size, builds:[...it.builds].sort(), devices:[...it.devices].sort(), envs:[...it.envs].sort(),
         status, note:st.note || "", returned, autoResolved, resolvedAt:automaticRecovery?.at || (st.status === "resolved" ? st.at : null), unresolved:!["resolved"].includes(status),
         stillFailing:status !== "resolved" && it.count > it.recovered};
     }).filter(it => !severity || SEV_RANK[it.severity] >= SEV_RANK[severity]);
@@ -314,7 +333,14 @@
     const s = STRATEGIES[name];
     if (!s || disabled.includes(name)) return {ok:false, why:"disabled"};
     const recent = history.filter(h => now - h.at < 864e5);
-    if (recent.length >= s.maxAttempts) return {ok:false, why:"limit"};
+    // Count only failed attempts since the most recent successful recovery so normal
+    // successful recoveries across a multi-set workout do not exhaust the 24h failure cap.
+    let consecutiveFailures = 0;
+    for (let i = recent.length - 1; i >= 0; i--) {
+      if (recent[i]?.ok === true) break;
+      consecutiveFailures++;
+    }
+    if (consecutiveFailures >= s.maxAttempts) return {ok:false, why:"limit"};
     const last = recent[recent.length - 1];
     if (last && now - last.at < s.cooldownMs) return {ok:false, why:"cooldown"};
     return {ok:true};
@@ -329,7 +355,7 @@
   };
   const RECOVERY_CODES = {
     rearm_wake: ["wake.failed"],
-    recover_audio_session: ["voice.cutoff", "music.interrupted"],
+    recover_audio_session: ["music.interrupted"],
     rearm_rest_timer: ["timer.stalled", "timer.silent"],
     reconcile_program_state: ["ui.sync_failed", "sync.failed", "save.failed", "save.unverified", "workout.save_failed"],
     resync_watch: ["watch.update_failed"],
@@ -349,7 +375,11 @@
       if (!gate.ok) {
         if (gate.why === "limit") {
           escalated++;
-          try { record?.("recovery.failed", {op:action, outcome:"escalated", reason:"attempt_limit", strategy, class:"confirmed"}); } catch {}
+          const lastFailureAt = actionHistory.length ? actionHistory[actionHistory.length - 1]?.at : null;
+          if (actionHistory._escalatedForAt !== lastFailureAt) {
+            actionHistory._escalatedForAt = lastFailureAt;
+            try { record?.("recovery.failed", {op:action, outcome:"escalated", reason:"attempt_limit", strategy, class:"confirmed"}); } catch {}
+          }
           results.push({action, status:"escalated", strategy, reason:gate.why});
         } else {
           skipped++;
@@ -437,7 +467,8 @@
     const bb = snapshotBlackBox(input.blackBoxEvents || [], now);
     const anomalies = [];
     const recommendedRecovery = [];
-    if (input.wakeEnabled && !input.wakeArmed && !input.micBusy) {
+    const wakeShouldBeArmed = input.wakeEnabled && input.wakeExpected !== false && !input.micBusy && input.visibilityState !== "hidden";
+    if (wakeShouldBeArmed && !input.wakeArmed) {
       anomalies.push({ code: "wake.failed", feature: "wake", severity: "error", summary: "Wake phrase enabled but not armed.", recoverable: true });
       recommendedRecovery.push("rearm_wake");
     }
@@ -454,11 +485,14 @@
     }
     const musicInt = Number.isFinite(Number(input.musicInterruptions)) ? Number(input.musicInterruptions) : 0;
     const musicRes = Number.isFinite(Number(input.musicRestored)) ? Number(input.musicRestored) : 0;
-    if (musicInt > musicRes) {
+    const audioNeedsRecovery = input.audioState == null || input.audioState === "interrupted" || input.audioState === "suspended" || input.audioState === "failed" || Boolean(input.duckingActive);
+    if (musicInt > musicRes && audioNeedsRecovery) {
       anomalies.push({ code: "music.interrupted", feature: "music", severity: "warn", summary: "External music ducked/interrupted without resume.", recoverable: true });
       recommendedRecovery.push("recover_audio_session");
     }
-    if (Number.isFinite(Number(input.restEnd)) && Number(input.restEnd) < now - 5000 && !input.nativeNotificationArmed) {
+    const restEndMs = input.restEnd == null ? null : Number(input.restEnd);
+    const validRestEnd = restEndMs !== null && Number.isFinite(restEndMs) && restEndMs > 0 ? restEndMs : null;
+    if (validRestEnd !== null && validRestEnd < now - 5000 && !input.nativeNotificationArmed) {
       anomalies.push({ code: "timer.stalled", feature: "timers", severity: "error", summary: "Rest timer expired without active notification.", recoverable: true });
       recommendedRecovery.push("rearm_rest_timer");
     }
@@ -498,7 +532,7 @@
         backgroundTransitions: Number.isFinite(Number(input.backgroundTransitions)) ? Number(input.backgroundTransitions) : 0,
       },
       timers: {
-        restEnd: Number.isFinite(Number(input.restEnd)) ? Number(input.restEnd) : null,
+        restEnd: validRestEnd,
         nativeNotificationArmed: Boolean(input.nativeNotificationArmed),
       },
       music: {
