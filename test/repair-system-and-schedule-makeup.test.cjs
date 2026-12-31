@@ -71,7 +71,7 @@ function loadAppFunctions(source, fnNames, sandbox) {
   return ctx;
 }
 
-test("Repair pipeline defaults owner-reported issues to authorized Codex agent when Claude is disabled", async () => {
+test("Owner reports retain agent preference but use exactly one automatic workflow, never an issue mention", async () => {
   const prev = process.env.RW_CLAUDE_AGENT_ENABLED;
   delete process.env.RW_CLAUDE_AGENT_ENABLED;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-repair-agent-default-"));
@@ -80,7 +80,7 @@ test("Repair pipeline defaults owner-reported issues to authorized Codex agent w
   const gh = {
     configured: true,
     repo: "robertrichards45/repwright",
-    async createIssue(payload) { createdIssues.push(payload); return { ok: true, issueNumber: 901, issueUrl: "https://github.com/x/issues/901" }; },
+    async createIssue(payload) { createdIssues.push(payload); const issueNumber=900+createdIssues.length; return { ok: true, issueNumber, issueUrl: "https://github.com/x/issues/"+issueNumber }; },
     async dispatchWorkflow(payload) { dispatched.push(payload); return { ok: true, runId: "run-901" }; },
   };
   try {
@@ -94,7 +94,9 @@ test("Repair pipeline defaults owner-reported issues to authorized Codex agent w
     assert.equal(res.ok, true);
     assert.equal(res.dispatched, true);
     assert.equal(res.job.agent, "codex");
-    assert.match(createdIssues[0].body, /@codex please fix this defect/);
+    assert.doesNotMatch(createdIssues[0].body, /@(codex|claude)\b/i);
+    assert.equal(dispatched.length,1);
+    assert.equal(res.job.dispatchReceipt.status,"accepted_unverified");
     assert.equal(dispatched[0].workflow, "autonomous-repair-live.yml");
 
     process.env.RW_CLAUDE_AGENT_ENABLED = "1";
@@ -104,7 +106,10 @@ test("Repair pipeline defaults owner-reported issues to authorized Codex agent w
       description: "Confirmed issue while Claude agent is enabled.",
     });
     assert.equal(resClaude.job.agent, "claude");
-    assert.match(createdIssues[1].body, /@claude please fix this defect/);
+    assert.doesNotMatch(createdIssues[1].body, /@(codex|claude)\b/i);
+    assert.equal(dispatched.length,2);
+    assert.equal(dispatched[1].workflow,"autonomous-repair-live.yml");
+    assert.equal(resClaude.job.dispatchReceipt.status,"accepted_unverified");
   } finally {
     if (prev === undefined) delete process.env.RW_CLAUDE_AGENT_ENABLED;
     else process.env.RW_CLAUDE_AGENT_ENABLED = prev;
