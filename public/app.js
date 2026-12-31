@@ -295,9 +295,31 @@ async function load() {
   applyAppearance();
   applyTextSize();
   (S.customEx || []).forEach(registerEx);
-  for (const [k, v] of await RWDB.all("programs")) PROGS[k] = v;
-  SESS = (await RWDB.all("sessions")).map(x => x[1]).sort((a, b) => b.start - a.start);
-  ACTIVE = (await RWDB.get("kv", "active")) || null;
+  const [
+    programsList, sessionsList, activeVal, mealsList,
+    waterVal, fastVal, favsVal, fmealsVal, mywVal,
+    bodyRemVal, workoutRemVal, workoutRemPresetsVal, workoutTargetsVal,
+    releaseSeenVal, nativeUpdVal
+  ] = await Promise.all([
+    RWDB.all("programs"),
+    RWDB.all("sessions"),
+    RWDB.get("kv", "active"),
+    RWDB.all("meals"),
+    RWDB.get("kv", "hydration").catch(() => null),
+    RWDB.get("kv", "fasting").catch(() => null),
+    RWDB.get("kv", "foodFavorites").catch(() => null),
+    RWDB.get("kv", "foodMeals").catch(() => null),
+    RWDB.get("kv", "myWorkouts").catch(() => null),
+    RWDB.get("kv", "bodyReminder"),
+    RWDB.get("kv", "workoutReminders"),
+    RWDB.get("kv", "workoutReminderPresets"),
+    RWDB.get("kv", "workoutTargets"),
+    RWDB.get("kv", RELEASE_SEEN_KEY),
+    RWDB.get("kv", "nativeUpdateSeen").catch(() => ""),
+  ]);
+  for (const [k, v] of programsList) PROGS[k] = v;
+  SESS = sessionsList.map(x => x[1]).sort((a, b) => b.start - a.start);
+  ACTIVE = activeVal || null;
   if (!ACTIVE) {
     try {
       const recovered = window.RWWearable?.restoreWorkoutSnapshot?.(localStorage);
@@ -307,24 +329,24 @@ async function load() {
       }
     } catch {}
   }
-  for (const [k, v] of await RWDB.all("meals")) FOOD[k] = v;
-  WATER = (await RWDB.get("kv", "hydration").catch(() => null)) ?? null;
-  FAST = (await RWDB.get("kv", "fasting").catch(() => null)) ?? null;
-  FAVS = (await RWDB.get("kv", "foodFavorites").catch(() => null)) ?? null;
-  FMEALS = (await RWDB.get("kv", "foodMeals").catch(() => null)) ?? null;
-  MYW = (await RWDB.get("kv", "myWorkouts").catch(() => null)) ?? null;
+  for (const [k, v] of mealsList) FOOD[k] = v;
+  WATER = waterVal ?? null;
+  FAST = fastVal ?? null;
+  FAVS = favsVal ?? null;
+  FMEALS = fmealsVal ?? null;
+  MYW = mywVal ?? null;
   try { if(!coachChatBooted)await window.RWMemoryClient?.hydrate?.({localOnly:true}); } catch {}
   CHAT = (await RWDB.get("kv", coachChatKey())) || [];
   coachChatBooted=true;
   // Requests left unfinished by a restart: Coach is told about them and asks again; they never run on their own.
   // Loaded in the background so start-up isn't held up.
   void hydrateInterruptedCoachQueue();
-  bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
-  workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
-  workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
-  workoutTargets=(await RWDB.get("kv","workoutTargets"))??null;
-  releaseNoticeSeen=await RWDB.get("kv",RELEASE_SEEN_KEY)===true;
-  nativeUpdateSeen=String(await RWDB.get("kv","nativeUpdateSeen").catch(()=>"")||"");
+  bodyReminder = bodyRemVal ?? null;
+  workoutReminders = workoutRemVal ?? null;
+  workoutReminderPresets = workoutRemPresetsVal ?? null;
+  workoutTargets = workoutTargetsVal ?? null;
+  releaseNoticeSeen = releaseSeenVal === true;
+  nativeUpdateSeen = String(nativeUpdVal || "");
   // A brand-new install starts with the welcome, not historical release notes: the current notes count as seen.
   // Existing installs (saved state present) keep getting each new announcement (owner decision 2026-12-18).
   if(!st&&!releaseNoticeSeen){releaseNoticeSeen=true;RWDB.put("kv",RELEASE_SEEN_KEY,true).catch(()=>{});}
@@ -15193,9 +15215,9 @@ function reportLaunchProblems() {
     if (l.id !== current && !ready && !fail) continue;            // an earlier launch still in progress elsewhere, or closed early
     const base = {online:l.online, duration:ready?.t ?? null};
     const script = ev("script-failed")?.file;
-    if (fail) noteIncident("startup.failed", {...base, detail:fail.reason, cause:script || !l.online ? "connectivity" : "unknown", confidence:script ? "medium" : "low"});
+    if (fail && (!ready || fail.reason !== "slow")) noteIncident("startup.failed", {...base, detail:fail.reason, cause:script || !l.online ? "connectivity" : "unknown", confidence:script ? "medium" : "low"});
     else if (rec) noteIncident("startup.recovered", {...base, detail:script ? "script:" + script : "", cause:"connectivity", confidence:"medium"});
-    else if (ready && ready.t > 8000) noteIncident("startup.slow", {...base, detail:`${(ready.t / 1000).toFixed(1)} s ${l.warm ? "warm" : "cold"}`, cause:l.warm ? "unknown" : "connectivity", confidence:"low"});
+    else if (ready && (ready.t > 8000 || fail?.reason === "slow")) noteIncident("startup.slow", {...base, detail:`${(ready.t / 1000).toFixed(1)} s ${l.warm ? "warm" : "cold"}`, cause:l.warm ? "unknown" : "connectivity", confidence:"low"});
     next.add(l.id);
   }
   try { localStorage.setItem("br-launch-reported-v1", JSON.stringify([...next].slice(-20))); } catch {}
@@ -15446,8 +15468,19 @@ async function diagStart() {
     document.addEventListener("visibilitychange", () => { if (document.hidden) void diagFlush({force:true}); });
     setInterval(() => void diagFlush(), 60000);
     // An unanswered tap: the main thread didn't get back for 8 s or more (a freeze), measured without polling the UI.
-    let last = performance.now();
-    setInterval(() => { const n = performance.now(), gap = n - last - 2000; last = n; if (gap > 8000 && !document.hidden) diagRecord("app.freeze", {ms:Math.round(gap), class:"suspected"}); }, 2000);
+    // Reset the clock across background/sleep transitions so iOS WKWebView timer suspension is never misclassified as a freeze.
+    let last = performance.now(), wasHidden = document.hidden;
+    const resetFreezeClock = () => { last = performance.now(); wasHidden = document.hidden; };
+    document.addEventListener("visibilitychange", resetFreezeClock);
+    window.addEventListener("pageshow", resetFreezeClock);
+    window.addEventListener("focus", resetFreezeClock);
+    setInterval(() => {
+      const n = performance.now(), gap = n - last - 2000;
+      const hidden = document.hidden;
+      const skippedBg = wasHidden || hidden;
+      last = n; wasHidden = hidden;
+      if (gap > 8000 && !skippedBg) diagRecord("app.freeze", {ms:Math.round(gap), class:"suspected"});
+    }, 2000);
   } catch {}
 }
 // Coach lifecycle (text and anything routed through ask): each request gets a correlation id and stages; a
