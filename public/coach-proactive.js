@@ -51,6 +51,18 @@
     analysis: "Lead with the most useful observation and what to do next. Separate facts from assumptions. With no comparable records, offer a concrete comparison or self-check without inventing a trend. Ask at most one follow-up if the answer changes the recommendation."
   });
 
+  // Sent once with the client conversation, separate from the compact
+  // real-time prefix, to preserve its bounded safety and history context.
+  const coachingReview = Object.freeze({
+    judgment: "Lead with a decision, why it fits and one way to check. Use one or two spoken sentences for routine replies. Honor explicit, safe choices after one brief caution in the same turn. Past sensitivity without current pain is not a ban. Stay firm on danger. Recheck disputed records and never use contested numbers.",
+    progression: "Raise only a lift supported by reps, effort and technique. Give beginners plain movement cues and returning lifters a light trial with reps, rest and a next-visit test. Work back from meets through specific practice and a taper. No guessed maxes. For higher frequency redistribute current weekly sets, never multiply them. Keep the agreed number of hard days. Protect priority runs from heavy legs.",
+    design: "Use actual weekly sets and available equipment. Replace redundant patterns with missing work before adding volume. Avoid near-copies of other days unless explicitly chosen. State effort, rest, progression and a stopping rule. Keep temporary changes scoped. For stalls compare like sets before and after the change with sleep and logged intake. If only tired, give a reduced option and a warmup check.",
+    consistency: "Check arithmetic across turns. Show run distances that sum to the week with the longest run actually longest. Budget both sides, setup and rests within the clock. Preserve the athlete’s original edit order in replies and tools, even across different weekdays. Undo the last requested item by restoring its prior value, keeping every other edit. Distinguish drafts from active plans.",
+    meals: "Use logged portions, allergies and remaining targets. Offer two different meals with quantities and estimated totals. Check weight trend and log coverage before any cut. Missing days are unknown. No extreme diets, compensation or weight-loss targets for minors, pregnancy or disordered eating. Offer appropriate professional support.",
+    urgency: "Stop a painful lift. Ask one relevant safety question before offering a nonprovoking alternative. For chest pain, fainting or other emergency symptoms stop the entire workout immediately, direct them to emergency help now and do not resume coaching. Never diagnose.",
+    action: "Check current capabilities before denying a request. Use the available tool or open the exact screen. Account security, purchases, privacy, AI consent and device permissions require personal taps. Verify each action and apply agreed scope once. Report only confirmed changes and available Undo.",
+  });
+
   function recordedNumber(value) {
     if (typeof value !== "number" && typeof value !== "string") return null;
     const n = Number(value);
@@ -243,7 +255,7 @@
     let level = "ready"; // "ready" | "moderate" | "ease"
     const signals = [...(L.reasons || [])];
     const checkIn = state?.recoveryCheckIn;
-    const recentCheckIn = checkIn && typeof checkIn === "object" && (!Number.isFinite(checkIn.updatedAt) || now - checkIn.updatedAt <= 48 * 3600000) ? checkIn : null;
+    const recentCheckIn = checkIn && typeof checkIn === "object" && (!Number.isFinite(checkIn.updatedAt) || (now >= checkIn.updatedAt && now - checkIn.updatedAt <= 48 * 3600000)) ? checkIn : null;
 
     if (L.status === "recover" || lastStats.pain >= 1) {
       level = "ease";
@@ -271,6 +283,12 @@
       }
     }
 
+    const painFlag = lastStats.pain >= 1 || recentCheckIn?.pain === true;
+    const shortNight = Number(recentCheckIn?.sleepHours);
+    const reason = painFlag ? "You flagged pain." :
+      shortNight > 0 && shortNight < 5.5 ? "You logged "+shortNight+"h of sleep." :
+      Number(recentCheckIn?.fatigue)>=4 ? "You rated fatigue "+Number(recentCheckIn.fatigue)+" out of 5." :
+      signals[0] || "";
     const headline =
       level === "ease"
         ? "Recovery-first readiness today"
@@ -279,17 +297,19 @@
           : "Green light for today’s training";
 
     const action =
+      painFlag ? "Leave out the painful movement today and check in before trying it again." :
       level === "ease"
-        ? "Trim working sets or keep 2–3 reps in reserve, and skip anything that triggers pain."
+        ? "Keep today light and stop each set with 2–3 good reps left."
         : level === "moderate"
           ? "Take an extra warm-up set and let bar speed guide your working weight."
           : nextPlanned?.day?.name
             ? `You’re set for ${nextPlanned.day.name}. Focus on clean reps and progressive effort.`
-            : "You’re recovered and ready for a solid session.";
+            : "Start with a warm-up and use it to choose today’s effort.";
 
     return {
       level,
       loadStatus: L.status,
+      reason,
       headline,
       action,
       signals: signals.slice(0, 4),
@@ -418,7 +438,7 @@
         count: 1,
         strategy: "pick_up_one",
         recommendedWorkout: { wk: first.wk, dow: first.d.dow, name: first.d.name },
-        message: `You missed ${first.d.name}. Run it today or skip cleanly — never double up two workouts in one day.`,
+        message: `No log for ${first.d.name}. If you skipped it, keep the next planned session and never double up.`,
       };
     }
     return {
@@ -426,7 +446,7 @@
       count: items.length,
       strategy: "resume_without_stacking",
       recommendedWorkout: { wk: first.wk, dow: first.d.dow, name: first.d.name },
-      message: `${items.length} sessions slipped this week. Do ${first.d.name} next and leave the rest behind — stacking missed volume increases fatigue.`,
+      message: `${items.length} sessions are unlogged this week. Keep the next planned session without stacking extra work.`,
     };
   }
 
@@ -449,13 +469,19 @@
       nutritionLine = rem > 0 ? `${rem}g protein remaining toward today’s target.` : "Today’s protein target is met.";
     }
 
-    const lines = [readiness.headline + "."];
-    if (active) lines.push(`Active session in progress: ${active.name || "Workout"}.`);
-    else if (nextPlanned?.day) lines.push(`Next up: ${nextPlanned.day.name}.`);
-    if (missedPlan.hasMissed) lines.push(missedPlan.message);
-    else if (progressions.length) lines.push(progressions[0].suggestion);
-    else if (plateaus.length) lines.push(plateaus[0].reason);
-    if (nutritionLine) lines.push(nutritionLine);
+    // An actionable recovery signal takes precedence over schedule nudges
+    // and possible load increases. A blank log cannot establish absence.
+    const recoveryFirst = readiness.level !== "ready";
+    const lines = recoveryFirst ? [readiness.reason || readiness.headline+".",readiness.action] : [];
+    if (!recoveryFirst) {
+      if (active) lines.push(`Active session in progress: ${active.name || "Workout"}.`);
+      else if (nextPlanned?.day) lines.push(`Next up, ${nextPlanned.day.name}.`);
+      if (missedPlan.hasMissed) lines.push(missedPlan.message);
+      else if (progressions.length) lines.push(progressions[0].suggestion);
+      else if (plateaus.length) lines.push(plateaus[0].reason);
+      if (!lines.length) lines.push(readiness.action);
+      if (nutritionLine) lines.push(nutritionLine);
+    }
 
     return {
       greeting,
@@ -498,7 +524,7 @@
         kind: "missed_recovery",
         priority: "medium",
         title: "Keep your week moving",
-        body: missedPlan.message,
+        body: readiness.level==="ready"?missedPlan.message:"An earlier session has no log. Add it if you trained. No catch-up work today.",
       });
     }
 
@@ -521,9 +547,9 @@
     const weekly = periodReview({ ...ctx, period: "weekly" });
     const recs = [];
 
-    if (briefing.readiness.level === "ease") {
+    if (briefing.readiness.level !== "ready") {
       recs.push({
-        id: "rec-readiness-ease",
+        id: "rec-readiness-"+briefing.readiness.level,
         category: "readiness",
         priority: "high",
         title: briefing.readiness.headline,
@@ -537,13 +563,13 @@
         id: "rec-missed-recovery",
         category: "recovery",
         priority: "high",
-        title: "Recover missed training without stacking",
-        body: briefing.missedPlan.message,
+        title: "Check your training log",
+        body: briefing.readiness.level==="ready"?briefing.missedPlan.message:"An earlier session has no log. Add it if you trained. No catch-up work today.",
         cta: "View Today",
         href: "#today",
       });
     }
-    for (const p of briefing.progressions.slice(0, 2)) {
+    for (const p of briefing.readiness.level==="ready"?briefing.progressions.slice(0, 2):[]) {
       recs.push({
         id: "rec-prog-" + p.exId,
         category: "progression",
@@ -675,7 +701,7 @@
   function needsFirstPassRecovery(question, reply) {
     const q = String(question || "").trim();
     const text = String(reply || "").trim();
-    if (!q || q.length < 20 || !text || text.length > 500) return false;
+    if (!q || !text || text.length > 2400) return false;
 
     // Keep this detector structural rather than phrase-dependent. A question
     // mark in a short model reply tells us it is asking for intake; the model
@@ -699,7 +725,11 @@
     // A short acknowledgement plus intake questions is still question-only,
     // and multiple intake questions with only a brief filler lead also violate
     // the max-1-question evidence-first contract.
+    // Count questions in the answer before falling back to length. A short
+    // request can get a long intake form. One clarification stays available.
+    if (questionParts >= 3 && nonQuestionWords < 40) return true;
     if (questionParts >= 2 && nonQuestionWords < 22) return true;
+    if (q.length < 20 || text.length > 500) return false;
     return text.length <= 420 && nonQuestion.length < 40 && nonQuestionWords < 8;
   }
 
@@ -716,7 +746,7 @@
     intelligentNotifications,
     buildRecommendations,
     onboardingCoachStep,
-    coachingPrinciples,
+    coachingPrinciples, coachingReview,
     responseContract,
     needsFirstPassRecovery,
   });

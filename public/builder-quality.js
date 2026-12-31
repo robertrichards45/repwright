@@ -384,12 +384,41 @@
   // The library files a dip with flat presses and every fly together; on the floor they are different work.
   const ANGLE = {"chest-dip":"dip", "weighted-dip":"dip", "low-to-high-cable-fly":"fly-up", "incline-dumbbell-fly":"fly-up", "high-to-low-cable-fly":"fly-down"};
   const angleOf = x => x ? ANGLE[x.id] || x.p : null;
+  // Count exposures by lift and day. A second row on one day adds sets,
+  // not another training day. Keep warm-ups and cardio out of these totals.
+  function weeklyLifts(days) {
+    const totals = new Map();
+    for (const day of days) for (const row of day.items || []) {
+      const count = Number(row.sets);
+      if (row.kind !== "strength" || !row.exId || !Number.isInteger(count) || count < 1) continue;
+      const lift = totals.get(row.exId) || {sets:0, days:new Set()};
+      lift.days.add(day.dow);
+      lift.sets += count;
+      totals.set(row.exId, lift);
+    }
+    return totals;
+  }
+
   function coachReview(before, after, cfg = {}, ctx = {}) {
+    const was = working(before), now = working(after), issues = new Map();
+    for (const [index, block] of now.entries()) {
+      if (!block.days.length) continue;
+      const prior = was.find(b => (b.weeks || []).some(w => (block.weeks || []).includes(w))) || was[index] || was[0];
+      const found = reviewCoachWeek(prior, block, cfg, ctx);
+      for (const problem of found) {
+        if (!issues.has(problem.key)) issues.set(problem.key, now.length === 1 ? problem :
+          {...problem, text:"Phase " + (index+1) + ". " + problem.text});
+      }
+      if (issues.size >= 8) break;
+    }
+    return [...issues.values()].slice(0,8);
+  }
+
+  function reviewCoachWeek(previous, block, cfg, ctx) {
     const lookup = ctx.lookup || (() => null), named = ctx.named || new Set(), careful = ctx.careful || new Set();
-    const was = working(before), now = working(after), out = [], had = new Set();
+    const was = previous ? [previous] : [], out = [], had = new Set();
     const lifts = d => (d?.items || []).filter(i => i.kind === "strength");
-    const block = now.find(b => (b.days || []).length) || {days: []}, days = (block.days || []);
-    const oldDays = (was.find(b => (b.weeks || []).some(w => (block.weeks || []).includes(w))) || was[0] || {days: []}).days || [];
+    const days = block.days, oldDays = previous?.days || [];
     const inWeek = new Set(days.flatMap(d => lifts(d).map(i => i.exId)));
     const instead = (x, day) => {
       if (!x) return [];
@@ -401,6 +430,21 @@
       return [...pool].sort((a, b) => rank(a) - rank(b)).filter((y, i, all) => all.slice(0, i).filter(z => angleOf(z) === angleOf(y)).length < 2).slice(0, 5).map(y => y.n);
     };
     const add = (key, text, tryInstead = []) => { if (!had.has(key) && out.length < 8) { had.add(key); out.push({key, text, tryInstead}); } };
+    // More practice need not mean more volume. Send the comparison back
+    // for review without rewriting the athlete's plan or overriding consent.
+    // A one-for-one substitution is covered by the duplicate/choice checks
+    // below. Compare total work too, so it is not treated as extra volume.
+    if (previous && !ctx.brandNew && weekTotals(block, lookup).sets.strength > weekTotals(previous, lookup).sets.strength) {
+      const prior = weeklyLifts(oldDays);
+      for (const [id, next] of weeklyLifts(days)) {
+        const old = prior.get(id);
+        if (!old || next.days.size <= old.days.size || next.sets <= old.sets) continue;
+        if (ctx.days && !ctx.days.some(d => next.days.has(d) || old.days.has(d))) continue;
+        const describe = x => x.sets+" set"+(x.sets===1?"":"s")+" over "+x.days.size+" day"+(x.days.size===1?"":"s");
+        add("frequency-"+id, (lookup(id)?.n || id)+" goes from "+describe(old)+" to "+describe(next)+
+          ". Spread the existing sets across the extra days unless an increase in total work is intended and justified.");
+      }
+    }
     for (const day of days) {
       if (ctx.days && !ctx.days.includes(day.dow)) continue;
       const name = day.name || "That day", old = oldDays.find(d => d.dow === day.dow), oldIds = lifts(old).map(i => i.exId), mine = lifts(day);
@@ -425,7 +469,7 @@
       const firstSmall = mine.findIndex(i => !COMPOUND.includes(lookup(i.exId)?.p) && !REPEAT_OK.includes(lookup(i.exId)?.p)), lastBig = mine.map(i => i.main && COMPOUND.includes(lookup(i.exId)?.p)).lastIndexOf(true);
       if (firstSmall >= 0 && firstSmall < lastBig && !mine[firstSmall].group && (fresh.includes(mine[firstSmall]) || fresh.includes(mine[lastBig]))) add(`order-${day.dow}`, `${name} puts ${lookup(mine[firstSmall].exId).n} before the main lift ${lookup(mine[lastBig].exId).n}. Main lifts go first, while they're fresh.`);
       const limit = Number(cfg.minutes) || 0, took = ctx.estMinutes?.(day) || 0, before_ = old ? ctx.estMinutes?.(old) || 0 : 0;
-      if (limit && took > limit * 1.15 && took > before_) add(`time-${day.dow}`, `${name} would take about ${Math.round(took)} minutes; they have ${limit}.`);
+      if (limit > 0 && took > limit && took > before_) add(`time-${day.dow}`, `${name} would take about ${Math.round(took)} minutes; they have ${limit}.`);
     }
     // The finished week, for a new plan or whatever this change newly caused.
     const ctx2 = {lookup, eligible: new Set((ctx.candidates || []).map(x => x.id))}, prior = new Set(was.length ? programIssues(was, cfg, ctx2).map(i => i.key) : []);
@@ -499,7 +543,10 @@ Say in one or two sentences why the plan suits them, naming what about them shap
   function weekAtAGlance(block, lookup, estMinutes) {
     const [b] = working([block || {}]); if (!b?.days?.length) return "";
     const {muscles, sets} = weekTotals(b, lookup);
-    return `Weekly hard sets: ${[...muscles].sort((x, y) => y[1] - x[1]).map(([m, n]) => `${m} ${n}`).join(", ") || "none"}. Pressing ${sets.push}, pulling ${sets.pull}, lower body ${sets.lower}.${estMinutes ? ` Estimated minutes: ${b.days.map(d => `${d.name} ${Math.round(estMinutes(d))}`).join(", ")}.` : ""}`;
+    const repeated = [...weeklyLifts(b.days)].filter(([,x]) => x.days.size > 1)
+      .sort((a,b) => b[1].sets - a[1].sets).slice(0,6)
+      .map(([id,x]) => (lookup(id)?.n || id)+" "+x.sets+" sets over "+x.days.size+" days");
+    return `Weekly hard sets: ${[...muscles].sort((x, y) => y[1] - x[1]).map(([m, n]) => `${m} ${n}`).join(", ") || "none"}. Pressing ${sets.push}, pulling ${sets.pull}, lower body ${sets.lower}.${repeated.length ? ` Repeated lifts: ${repeated.join(", ")}.` : ""}${estMinutes ? ` Estimated minutes: ${b.days.map(d => `${d.name} ${Math.round(estMinutes(d))}`).join(", ")}.` : ""}`;
   }
   /* Library names grouped by what they train, so a choice is made by purpose and not from a flat list of names. */
   const MENU = {hpush: "Chest, flat press", ipush: "Chest, incline press", fly: "Chest, fly", hpull: "Back, row", vpull: "Back, pulldown or pull-up", vpush: "Shoulders, overhead press", latraise: "Side delts", reardelt: "Rear delts", shrug: "Traps",

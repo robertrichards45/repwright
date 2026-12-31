@@ -2,6 +2,19 @@
 
 Updated 2026-12-20 from the local repository, direct test runs and the current audit checkout. See `docs/BEYONDREP_MASTER_CONTEXT.md` for the consolidated evidence ledger and release gate.
 
+### 2026-12-30 customizable nutrient tracking and daily calendar recap
+
+- Nutrition has a visible Track nutrients control, including potassium and the other built-in micronutrients. Custom nutrients use self-describing validated keys (name and unit) so saved amounts remain readable across copies, favorites, serving scaling, hidden fields and account restore. Unknown values stay unrecorded; users may fill in label facts on any existing food entry, including scanned and estimated entries. No automatic custom nutrient estimates.
+- Progress calendar opens a recap for every date, showing every recorded workout and the day's nutrition and water. Sharing uses the existing editable text preview/native share bridge, with an explicit choice to omit nutrition/hydration. Empty dates are selectable without manufacturing records. Structured Coach read and reviewed settings/food-edit tools expose these facts.
+
+### 2026-12-30 grocery-list interaction repair
+
+- Meal planner preview check-offs are not meal-plan configuration changes. Only changes outside the preview may invalidate the outline; preserve scroll position, checked rows, and the existing save guard. Mobile Chromium reproduces the original first-tap failure and verifies repeated taps in both fresh and saved outlines.
+
+### 2026-12-30 grocery shopping and sharing
+
+- Saved recipe outlines now support 14 days. The saved portioned alternative stores the exact ordered meal rows (including carb-cycle days), bound to the recipe outline. Grocery shopping lists are separate by alternative; sum measured portions in their own units and count uses when no amounts exist. Do not invent raw/package weights. Share/print the complete list through existing web/native sharing. Coach reads the same data through the structured nutrition read with `{grocery:true}`.
+
 ## Identity and repositories
 
 - Product: BeyondRep, formerly RepRight; Forged Performance branding.
@@ -43,3 +56,9 @@ Workout recaps use completed cardio rounds and recorded effort. A lift from a di
 
 December 26 release stabilization: both Coach branches failed the existing 40k bounded-request browser check. The client now packs complete context sections and recent exchanges within a conservative wire budget while retaining active plan, review, memory and tool rules. Text and Live Coach provider admission reject oversized prompts rather than silently cutting at the old 20,000-character limit. Account memory appends intact and is subject to the same provider limit. Offline tests cover long conversations, Unicode, exact plan/library identity, pending reviews, whole read results, account isolation and no provider invocation for over-budget requests. Hosted browser and real-device acceptance remain pending.
 - 2026-12-27, PR #1262: confirmation owns both existing and newly waiting tool actions. Any failed attempted save discards dependent actions; successful direct confirmation releases the existing queue. See current status for fixture evidence and pending device verification.
+
+- 2026-12-29 Run 1. Keep dialogue judgments separate from successful tool writes. Reproduce the 36 Coach checks with docs/COACH_REVIEW_ROUNDS.md. A scheduled notification is not evidence of playback.
+
+- 2026-12-29 Run 1 follow-up. A missing workout record is not proof of a skipped day. One recovery-based action takes precedence over unlogged sessions and progression in the Today briefing.
+- A clarification that asks to read workout history shares the original three-read limit. Broken tool arguments cannot become an empty action or change the named tool. Typed changes stay staged until the last read is valid.
+- 2026-12-30. Measure volume and training days for repeated lifts. The structured design review compares each phase with the corresponding saved week. It must preserve a deliberate one-for-one swap. Virtual reviews must use the same coaching guidance as the user-facing clients.

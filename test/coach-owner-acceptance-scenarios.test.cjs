@@ -315,3 +315,17 @@ test("Coach's set tool saves only the numbers the person said, on the exercise t
   assert.equal(h.ctx.ACTIVE.exercises[2].sets[0].r, "9");
   assert.equal(h.ctx.ACTIVE.exercises[1].sets[0].r, "8");
 });
+
+test("typed replies reject the entire tool batch when its arguments are corrupt or change the specified tool",()=>{
+  const s=fs.readFileSync(path.join(root,"public/app.js"),"utf8");
+  const ctx=vm.createContext({window:{RWCoachUnifiedTools:require("../public/coach-unified-tools")}});
+  vm.runInContext(s.slice(s.indexOf("const COACH_TOOL_NAMES="),s.indexOf("let coachFocusState ="))+
+    "\n"+s.slice(s.indexOf("function coachExtractTools(text){"),s.indexOf("function coachToolsFromChangeBlock(")),ctx);
+  for(const c of [{type:"function_call",name:"beyondrep_read",arguments:'{"kind":'},
+    {function:{name:"beyondrep_read",arguments:"[]"}},{read:{tool:"timer"}},{type:"function_call",name:"beyondrep_read",arguments:'{"tool":"timer"}'}]){
+    const out=ctx.coachExtractTools('Saved.\n```beyondrep-tools\n'+JSON.stringify([{tool:"timer",action:"stop"},c])+'\n```');
+    assert.equal(out.calls.length,0);
+    assert.doesNotMatch(out.text,/Saved\.|\{|\}/);
+    assert.match(out.text,/couldn.t/i);
+  }
+});

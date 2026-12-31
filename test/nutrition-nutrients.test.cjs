@@ -57,3 +57,27 @@ test("Coach can choose tracked nutrients and correct one, using the same list as
   assert.deepEqual([...U.checkSetting("fuelNutrients", ["potassium", "fiber"]).value], ["fiber", "potassium"]);
   assert.equal(U.checkSetting("fuelNutrients", ["caffeine"]).ok, false);
 });
+
+test("custom nutrients are validated, self-describing, copied and scaled without guessing", () => {
+  const caffeine = N.customNutrientKey("Caffeine", "mg");
+  const b12 = N.customNutrientKey("Vitamin B12", "mcg");
+  assert.equal(caffeine, "custom_caffeine_mg");
+  assert.equal(N.nutrientOf(b12).unit, "mcg");
+  assert.equal(N.customNutrientKey("Potassium", "mg"), "potassium");
+  assert.equal(N.customNutrientKey("Potassium", "g"), null);
+  assert.equal(N.customNutrientKey("fat", "g"), null);
+  assert.equal(N.customNutrientKey("<img>", "mg"), null);
+  assert.equal(N.customNutrientOf("custom___proto___mg"), null);
+  assert.deepEqual(N.trackedNutrients(["potassium", caffeine, caffeine, "garbage"]), ["potassium", caffeine]);
+  const entry = {name:"Coffee",cal:5,[caffeine]:80.125,[b12]:0};
+  assert.deepEqual(N.nutrientTotal([entry,{cal:3}],caffeine), {sum:80.125,known:1,of:2});
+  assert.equal(N.toggleFavorite([],entry,"f")[0][caffeine],80.125);
+  assert.deepEqual(N.nutrientsOf(entry), {[caffeine]:80.125,[b12]:0});
+  assert.equal(A.scaleFoodEntry(entry,2)[caffeine],160.25);
+  assert.equal(A.scaleFoodEntry({cal:3},2)[caffeine],undefined);
+  assert.deepEqual(U.checkSetting("fuelNutrients", [caffeine, "potassium"]).value, ["potassium",caffeine]);
+  const validated=U.validateToolCall("beyondrep_food_edit",{op:"update",food:"coffee",date:"today",set:{customNutrients:[{key:caffeine,amount:70.125}]}});
+  assert.equal(validated.ok,true,JSON.stringify(validated));
+  assert.equal(validated.call.set[caffeine],70.125);
+  assert.equal(U.validateToolCall("beyondrep_food_edit",{op:"update",food:"coffee",date:"today",set:{customNutrients:[{key:"__proto__",amount:1}]}}).ok,false);
+});

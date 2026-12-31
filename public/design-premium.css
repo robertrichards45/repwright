@@ -1058,3 +1058,11 @@ html body #view .next-time .li > .btn{align-self:flex-start;min-height:44px}
 /* Edit on saved and finished workouts; the finished-workout editor. */
 .myw-item-actions{flex:none;gap:6px;flex-wrap:nowrap}
 .sess-edit .sess-set-n{flex:none;min-width:28px;text-align:center;font-weight:600}
+
+/* Browser shopping-list printing. No unrelated app content or dark-theme ink. */
+#rw-grocery-print{display:none}
+@media print{
+  html:has(body.rw-grocery-printing),body.rw-grocery-printing{height:auto!important;overflow:visible!important;background:#fff!important;color:#000!important}
+  body.rw-grocery-printing>*:not(#rw-grocery-print){display:none!important}
+  body.rw-grocery-printing>#rw-grocery-print{display:block!important;white-space:pre-wrap;overflow-wrap:anywhere;font:11pt/1.45 Arial,sans-serif;color:#000;background:#fff;margin:0;padding:0}
+}

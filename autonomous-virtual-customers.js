@@ -89,7 +89,8 @@ function createOpenAITextAdapter({ key, model, role, timeoutMs = 50000 }) {
   return {
     name: `openai-${role || "adapter"}:${model}`,
     async complete({ system, messages, maxTokens = 500, json = false, onUsage } = {}) {
-      return requestCompletion({ name: "openai", key, model }, { system, messages, maxTokens, json, onUsage, timeoutMs });
+      // The Coach under test thinks as briefly as the real one does in a short conversation (completeForFeature).
+      return requestCompletion({ name: "openai", key, model }, { system, messages, maxTokens, json, onUsage, timeoutMs, ...(role === "coach" ? { shortDialogue: true } : {}) });
     },
   };
 }
@@ -210,7 +211,7 @@ async function runVirtualCustomerBatch({ customerModel, coachModel, evaluatorMod
         fixture: athleteFixture,
       });
       if (!coachResponse.ok || !String(coachResponse.value || "").trim()) { noteFailure(coachResponse.reason || "coach_invalid_output"); break; }
-      lastCoach = String(coachResponse.value).slice(0, 3000);
+      lastCoach = String(coachResponse.value);
       messages.push({ role: "assistant", content: lastCoach });
       turns++;
       conversationTurns++;

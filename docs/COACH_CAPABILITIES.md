@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-75 application functions: 70 supported, 3 partial, 0 missing, 2 excluded on purpose.
+78 application functions: 73 supported, 3 partial, 0 missing, 2 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -40,20 +40,22 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | Move every planned workout one or two days later or earlier from next week | yes | yes | yes | yes | tool:schedule | confirm | supported |
 | Program | Review a missed workout or schedule a missed exercise or session on an open day | yes | yes | yes | — | tool:schedule | confirm | supported |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
+| History | Daily calendar recap with every workout, recorded nutrition totals and hydration | yes | — | — | — | read:history | routine | supported (Use {calendarDay:true,date:YYYY-MM-DD}.) |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |
 | History | Whole training history summarized for a personal strategy | yes | — | — | — | read:athlete_history | routine | supported |
 | History | Correct a past set or add a missed set | yes | yes | yes | yes | tool:set | confirm | supported |
 | History | Fix anything in a logged workout: sets, weights, reps, RIR, add/remove/replace exercises, name, note, date, time, duration | yes | yes | yes | yes | tool:history_edit | confirm | supported (whole edit or nothing; records recalculated; one guarded write) |
 | History | Delete a past workout | yes | yes | yes | yes | tool:history_edit | confirm | supported (Undo restores it) |
 | History | Log a workout that wasn't recorded | — | yes | yes | yes | tool:history_edit | confirm | supported |
-| Nutrition | A day's food diary and totals | yes | — | — | — | read:nutrition | routine | supported |
-| Nutrition | Log food from a description (Coach's estimate, reviewed) | — | yes | yes | yes | tool:food_log | confirm | supported |
+| Nutrition | A day's food diary and selected nutrient totals (with recorded-food coverage) | yes | — | — | — | read:nutrition | routine | supported |
+| Nutrition | Read the saved meal plan grocery lists, full duration, quantities when measured, and how to share or print | yes | — | — | — | read:nutrition | routine | supported (Use {grocery:true}; never combine alternative plans or invent missing quantities.) |
+| Nutrition | Log food from a description (Coach's estimate, reviewed) | — | yes | yes | yes | tool:nutrition | confirm | supported |
 | Nutrition | Restaurant menu nutrition (published values) and what to order | yes | — | — | — | read:restaurant | routine | supported (Chick-fil-A verified; other chains pending) |
 | Nutrition | Log a previously saved portion again | — | yes | yes | yes | tool:nutrition | confirm | supported |
-| Nutrition | Correct any diary entry on any day (name, calories, macros, fiber, sugar, sodium) or remove it | yes | yes | yes | yes | tool:food_edit | confirm | supported |
+| Nutrition | Correct any diary entry on any day (name, calories, macros, built-in or custom nutrients) or remove it | yes | yes | yes | yes | tool:food_edit | confirm | supported |
 | Nutrition | Change, remove or move a diary entry | yes | yes | yes | yes | tool:nutrition | confirm | supported |
 | Nutrition | Copy yesterday's food diary into today, or clear today's or yesterday's diary | yes | yes | yes | yes | tool:nutrition | confirm | supported |
-| Nutrition | Daily calorie and macro targets | yes | yes | yes | yes | read:nutrition+tool:nutrition_target | confirm | partial (Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)) |
+| Nutrition | Daily calorie and macro targets | yes | yes | yes | yes | read:nutrition+tool:nutrition | confirm | partial (Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)) |
 | Body | Body weight and measurements | yes | — | — | — | read:body | routine | supported |
 | Body | Log, correct or remove any body measurement on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves) | yes | yes | yes | yes | tool:body | confirm | supported |
 | Body | Log weight, waist or body fat | — | yes | yes | yes | tool:body | confirm | supported |
@@ -65,7 +67,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Preferences | Remember or forget a preference | yes | yes | yes | — | tool:memory | confirm | supported |
 | Preferences | Remember something for a limited time (it stops applying after the date) | yes | yes | yes | — | tool:memory | confirm | supported |
 | Settings | App settings | yes | — | — | — | read:settings | routine | supported |
-| Settings | Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features | yes | yes | yes | yes | tool:setting | confirm | supported |
+| Settings | Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features | yes | yes | yes | yes | tool:settings | confirm | supported |
 | Settings | Any app setting, several at once: appearance, accent color, text size, layout, plates and bar, Coach name, Guided Coach behavior, nutrition and Today cards | yes | yes | yes | yes | tool:settings | confirm | supported (one schema of every user-facing setting; consent, permissions, purchases and account security excluded) |
 | Settings | Coach voice, style, intensity and frequency | yes | yes | yes | yes | tool:settings | confirm | supported |
 | Settings | AI consent, sync, sign-in and backups | — | — | — | — | ui | excluded | excluded (consent stays with the person) |
@@ -80,6 +82,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Equipment | Record an equipment weight limit for today's workout or one saved gym, with ways to keep training around it | yes | yes | yes | yes | tool:gym | confirm | supported |
 | Fitness tests | Fitness test attempts and readings | yes | — | — | — | read:tests | routine | supported |
 | Fitness tests | Record a fitness test attempt | — | — | — | — | ui | routine | partial (protocol confirmation stays on the Fitness test screen) |
+| App help | Open an app screen without reading its private contents | — | — | — | — | tool:navigate | routine | supported |
 | App help | Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides) | yes | — | — | — | read:help | routine | supported (typed "how do I…" questions are answered on the device; voice and Watch Coach read them through beyondrep_read {kind:"help"}) |
 
 ## Gaps to close

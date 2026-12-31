@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual, createHash, createHmac, randomUUID } = require("node:crypto");
 const { createGracefulShutdown } = require("./server-shutdown");
-const { selectProvider, requestCompletion, computeDialogueMaxTokens, completeForFeature, modelFor, ProviderError } = require("./ai-provider");
+const { selectProvider, requestCompletion, computeDialogueMaxTokens, completeWithRoom, completeForFeature, modelFor, ProviderError } = require("./ai-provider");
 const { liveModel, retirement } = require("./model-lifecycle");
 function retiringModels(env = process.env) {
   const names = ["OPENAI_MODEL", "OPENAI_REALTIME_MODEL", ...Object.keys(env).filter(k => /^OPENAI_MODEL_[A-Z_]+$/.test(k))];
@@ -522,7 +522,7 @@ async function aiTask(b, {designLeft = () => true, onDesign = () => {}} = {}) {
       // Plan design goes to the planning model when it's a different one: at once if this turn is already there (a
       // correction or the data it asked for), otherwise when the everyday model hands the turn over.
       const plan = Boolean(tools) && modelFor(PROVIDER, "coach-design") !== modelFor(PROVIDER, "dialogue") && designLeft();
-      const talk = (said, using = tools) => completeAi("dialogue", {system:sys, messages:said, maxTokens, tools:plan ? DESIGNER.talkTools(using) : using}, 0, strong ? "dialogue-strong" : "dialogue");
+      const talk = (said, using = tools) => completeWithRoom(room => completeAi("dialogue", {system:sys, messages:said, maxTokens:room, tools:plan ? DESIGNER.talkTools(using) : using}, 0, strong ? "dialogue-strong" : "dialogue"), maxTokens);
       const design = (said, using = tools) => { onDesign(); return completeAi("coach-design", {system:sys, messages:said, maxTokens:9000, tools:using, timeoutMs:80000}); };
       let asked = messages, designer = plan && b.designer === true, text = designer ? await design(asked) : await talk(asked), noted = "";
       if (tools && DESIGNER.onlyNoted(text)) {

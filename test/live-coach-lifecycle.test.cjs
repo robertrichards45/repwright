@@ -627,3 +627,19 @@ for(const mode of ["voice","tap"])test("one "+mode+" decision survives a second 
   assert.deepEqual(decisions,[["yes","first"],["yes","next"]]);
   assert.equal(s.output("save-next").saved,true);
 });
+
+test("an incomplete voice instruction cannot invoke a default action or override the selected tool",async()=>{
+  const calls=[];
+  const {emit,speak,output,tool}=await liveSequence({onUnifiedTool:async name=>{calls.push(name);return {saved:true,text:"Saved"};}});
+  speak("question");
+  for(const [i,raw] of ['{"kind":','null','[]','{"tool":"workout"}'].entries()){
+    const id="bad"+i;
+    emit("response.function_call_arguments.done",{name:"beyondrep_read",call_id:id,response_id:id,arguments:raw});
+    await new Promise(setImmediate);
+    assert.deepEqual(calls,[]);
+    assert.equal(output(id).saved,false);
+    assert.ok(output(id).say.length);
+  }
+  await tool("beyondrep_read","valid","valid",{kind:"history"});
+  assert.deepEqual(calls,["beyondrep_read"]);
+});

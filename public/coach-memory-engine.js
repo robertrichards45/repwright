@@ -374,6 +374,10 @@
     return hit / (ta.size + tb.size - hit);
   }
 
+  // The left and the right knee are two facts, however alike the notes read.
+  const bodySides = text => ["left", "right"].filter(side => normalizeText(text).split(" ").includes(side)).join("+");
+  const otherSide = (a, b) => { const x = bodySides(a), y = bodySides(b); return Boolean(x && y && x !== y); };
+
   const POLARITY_OPPOSITE = (a, b) =>
     (a.kind === "like" && b.kind === "dislike") ||
     (a.kind === "dislike" && b.kind === "like") ||
@@ -397,6 +401,7 @@
 
     // 1. Exact or near-duplicate check against active memories
     for (const e of active) {
+      if (otherSide(e.text, candidate.text)) continue;
       const normOld = normalizeText(e.text);
       const sameEntity = candidate.entityKey && e.entityKey && candidate.entityKey === e.entityKey;
       const samePolarity = e.kind === candidate.kind && e.category === candidate.category;
