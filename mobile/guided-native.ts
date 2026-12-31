@@ -4,7 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import { ExpoSpeechRecognitionModule as recognition } from 'expo-speech-recognition';
 
 import { coachWakePhrase, matchesCoachWake, parseCoachWake, WAKE_COOLDOWN_MS } from './coach-wake';
-import { nativeAudioAvailable, audioPlay, audioPlayFile, audioSpeak, audioStop, audioTone, audioBusy, appleMusicState, guardAppleMusicAcrossMicStart } from './music-native';
+import { nativeAudioAvailable, audioPrepare, audioPlay, audioPlayFile, audioSpeak, audioStop, audioTone, audioBusy, appleMusicState, guardAppleMusicAcrossMicStart } from './music-native';
 
 type ListenResult = { text: string } | { notice: string };
 type NativeAudioState = 'idle' | 'wake' | 'listen' | 'cue' | 'interrupted';
@@ -13,6 +13,7 @@ const HANDOFF_SETTLE_MS = 180;
 const MIN_WAKE_BACKOFF_MS = 1000;
 const MAX_WAKE_BACKOFF_MS = 15000;
 const INTERIM_WAKE_SETTLE_MS = 550;
+const POST_SPEECH_WAKE_COOLDOWN_MS = 2200;
 const WAKE_RENEW_MS = 10 * 60 * 1000;
 
 let audioState: NativeAudioState = 'idle';
@@ -190,6 +191,10 @@ export async function listenForCoachWake(
 
     // Passive wake does not play speech. Keep voice-processing off and use A2DP + Bluetooth + mixWithOthers
     // so external music (Apple Music / Spotify) continues playing cleanly while Bluetooth headset mics work.
+    if (nativeAudioAvailable) {
+      await audioPrepare();
+      if (finished || AppState.currentState !== 'active') { finish(); return; }
+    }
     const musicBefore = await appleMusicState();
     if (finished || AppState.currentState !== 'active') { finish(); return; }
     started = true;
@@ -474,7 +479,7 @@ async function playNativeClip(play: () => Promise<boolean>, duck: boolean): Prom
     return ok && !stopped && id === playbackId;
   } finally {
     if (stopPlayer === mine) cleanup();
-    if (duck) wakeNextAt = Math.max(wakeNextAt, Date.now() + 400);
+    if (duck) wakeNextAt = Math.max(wakeNextAt, Date.now() + POST_SPEECH_WAKE_COOLDOWN_MS);
   }
 }
 

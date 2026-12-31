@@ -86,3 +86,27 @@ test("a long rest line is acknowledged while it plays, well inside the notificat
   assert.ok(Date.now()-began<1500);
   assert.equal(await play(async()=>{throw Error("no route");}),false,"a clip that can't start still falls back to the phone's sound");
 });
+
+test("CoachAudio picks the enhanced voice, drops duckOthers before notifying other apps, and settles before re-arming", () => {
+  const full = read("mobile/modules/beyondrep-music/ios/BeyondRepMusicModule.swift");
+  assert.match(full, /\bstatic func coachVoice\(\)/);
+  const coachAudio = full.split("final class CoachAudio:")[1];
+  assert.match(coachAudio, /BeyondRepMusicModule\.coachVoice\(\)/);
+  const finishBody = coachAudio.slice(coachAudio.indexOf("private func finish("), coachAudio.indexOf("func audioPlayerDidFinishPlaying("));
+  const dropIdx = finishBody.indexOf("ensure(duck: false, activate: false)");
+  const notifyIdx = finishBody.indexOf("setActive(false, options: .notifyOthersOnDeactivation)");
+  assert.ok(dropIdx > 0 && notifyIdx > dropIdx, "must drop .duckOthers before notifyOthersOnDeactivation");
+  assert.match(finishBody, /DispatchQueue\.main\.asyncAfter\(deadline:\s*\.now\(\)\s*\+\s*0\.35\)/);
+  assert.match(finishBody, /!self\.interrupted,\s*!self\.busy,\s*!self\.ducked/);
+});
+
+test("wake mic waits for post-speech unduck settle and prepares the shared audio session before restarting", () => {
+  const guided = read("mobile/guided-native.ts");
+  assert.match(guided, /const POST_SPEECH_WAKE_COOLDOWN_MS = 2200;/);
+  assert.match(guided, /wakeNextAt = Math\.max\(wakeNextAt, Date\.now\(\) \+ POST_SPEECH_WAKE_COOLDOWN_MS\);/);
+  assert.match(guided, /import \{[^}]*\baudioPrepare\b[^}]*\} from '\.\/music-native';/);
+  const wakeBody = guided.slice(guided.indexOf("export async function listenForCoachWake("), guided.indexOf("export function stopGuidedPlayback("));
+  const prepareIdx = wakeBody.indexOf("await audioPrepare()");
+  const startIdx = wakeBody.indexOf("recognition.start(");
+  assert.ok(prepareIdx > 0 && startIdx > prepareIdx, "listenForCoachWake must await audioPrepare() before recognition.start()");
+});

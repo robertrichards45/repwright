@@ -112,7 +112,7 @@ function nativeWakeHarness({nativeAudio=false}={}) {
     setAudioModeAsync:()=>new Promise(resolve=>{audioMode=resolve;}),
     createAudioPlayer:()=>({addListener:()=>({remove(){}}),remove(){},play(){}}),
     // The app's one audio session (owner report 2026-12-28). Off by default: older builds use the fallback player.
-    nativeAudioAvailable:nativeAudio,audioBusy:()=>!!nativeFinish,audioStop:async()=>{nativeFinish?.(false);},
+    nativeAudioAvailable:nativeAudio,audioPrepare:async()=>true,audioBusy:()=>!!nativeFinish,audioStop:async()=>{nativeFinish?.(false);},
     audioPlay:(base64,duck)=>{nativeCalls.push({base64,duck});return new Promise(resolve=>{nativeFinish=ok=>{nativeFinish=undefined;resolve(ok);};});},
     audioTone:async(...args)=>{nativeCalls.push({tone:args});return true;},audioPlayFile:async()=>true,audioSpeak:async()=>true,
     // Apple Music guard around each microphone start (owner report 2026-12-29): no Apple Music in these tests.

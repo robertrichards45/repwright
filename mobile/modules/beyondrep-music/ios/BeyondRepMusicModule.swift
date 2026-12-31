@@ -21,7 +21,7 @@ public class BeyondRepMusicModule: Module {
   private var interruptionObserver: NSObjectProtocol?
 
   // The best installed voice for the phone's English (an enhanced or premium voice if the person downloaded one).
-  private static func coachVoice() -> AVSpeechSynthesisVoice? {
+  static func coachVoice() -> AVSpeechSynthesisVoice? {
     let current = AVSpeechSynthesisVoice.currentLanguageCode()
     let language = current.hasPrefix("en") ? current : "en-US"
     let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == language }
@@ -369,7 +369,7 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
 
   // Sets the one configuration if anything changed it (Live Coach's video-chat mode, an interruption, a reset).
   // Setting the same values again does nothing, so this is safe to call often.
-  @discardableResult func ensure(duck: Bool? = nil) -> Bool {
+  @discardableResult func ensure(duck: Bool? = nil, activate: Bool = true) -> Bool {
     guard !interrupted else { return false }
     let session = AVAudioSession.sharedInstance()
     var options = CoachAudio.baseOptions
@@ -378,7 +378,7 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
       if session.category != .playAndRecord || session.mode != .default || session.categoryOptions != options {
         try session.setCategory(.playAndRecord, mode: .default, options: options)
       }
-      try session.setActive(true)
+      if activate { try session.setActive(true) }
       return true
     } catch {
       return false
@@ -414,7 +414,7 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
     let clean = String(text.prefix(1200))
     guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { completion(false); return }
     let utterance = AVSpeechUtterance(string: clean)
-    utterance.voice = (voice.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: voice)) ?? AVSpeechSynthesisVoice(language: AVSpeechSynthesisVoice.currentLanguageCode())
+    utterance.voice = (voice.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: voice)) ?? BeyondRepMusicModule.coachVoice()
     // Web speech rate 1 = normal; iPhone's normal is AVSpeechUtteranceDefaultSpeechRate.
     let r = Float(min(2.5, max(0.3, rate))) * AVSpeechUtteranceDefaultSpeechRate
     utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, r))
@@ -446,10 +446,14 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
     if ducked {
       ducked = false
       if !interrupted {
-        // End the temporary duck once. Never change the music transport. A call owns
-        // the session until iOS has actually delivered its end event.
+        // Drop .duckOthers first via the single setCategory owner, then notify other apps once so
+        // Apple Music/Spotify return to full volume without slamming setActive(true) back on the same tick.
+        ensure(duck: false, activate: false)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        ensure()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+          guard let self = self, !self.interrupted, !self.busy, !self.ducked else { return }
+          self.ensure()
+        }
       }
     }
     let callback = done
