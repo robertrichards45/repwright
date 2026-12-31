@@ -38,6 +38,10 @@ BeyondRep is a premium strength-training product with a hands-free AI Coach, sci
 - Defect detection/repair, regression prevention, GitHub/PR/CI monitoring, TestFlight/App Store readiness and commercial release certification.
 - Preserve the user’s data, consent, privacy and ability to export/delete; never store credentials or tokens in project memory.
 
+## Dec 29 · Workout audio
+
+See [workout sound ownership](WORKOUT_SOUND_OWNERSHIP.md). A player pause is ambiguous. Microphone diagnostics are observation only. Only a matching playback completion may restore the shared session.
+
 ## Current implementation evidence
 
 The local README describes an offline-first app with device-local workout data, Live/Guided Coach, nutrition, progression, camera features and a Node/Railway wrapper. It explicitly says that cross-device accounts/sync, Apple Health, Apple Watch controls, direct Alice integration, additional camera movements, licensed demonstrations and physical camera accuracy remain open or unverified. Direct checks at the current audit HEAD found the full Node suite red (1,367 passed, 1 failed, 2 skipped) because the exercise-art register is stale; the iOS bridge source check passed 95/95. Live Railway health is healthy but serves a different commit than the checkout. Do not upgrade historical reports into current facts without exact source/CI/device/store evidence.

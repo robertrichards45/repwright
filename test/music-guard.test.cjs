@@ -13,13 +13,13 @@ function harness(states) {
   const run = async () => { for (const t of timers.splice(0)) await t.fn(); };
   return {api, commands, timers, reports, run};
 }
-test("music playing before the microphone and paused a second after is resumed once, and reported", async () => {
+test("a pause within a second of microphone start is reported once and stays paused, even from AirPods", async () => {
   const h = harness(["paused"]);
   h.api.guardAppleMusicAcrossMicStart("playing", () => true, "wake");
   assert.equal(h.timers[0].ms, 1000);
   await h.run();
-  assert.equal(h.commands.join(), "status,resume");
-  assert.equal(JSON.stringify(h.reports), JSON.stringify([{where:"wake", resumed:true}]));
+  assert.equal(h.commands.join(), "status");
+  assert.equal(JSON.stringify(h.reports), JSON.stringify([{where:"wake", resumed:false}]));
 });
 test("nothing happens when music wasn't playing, is still playing, was stopped, or the app went to the background", async () => {
   for (const [before, after, wanted] of [["paused", "paused", true], [null, "paused", true], ["playing", "playing", true], ["playing", "stopped", true], ["playing", "paused", false]]) {
@@ -44,4 +44,14 @@ test("a pause or stop the person asks for in the app during that second is never
     assert.ok(!h.commands.slice(1).includes("resume"), action);
     assert.equal(h.reports.length, 0, action);
   }
+});
+
+test("a deliberate resume still works, while a delayed pause during dictation is respected",async()=>{
+  const h=harness(["paused"]);
+  h.api.guardAppleMusicAcrossMicStart("playing",()=>true,"listen");
+  await h.run();
+  assert.deepEqual(h.commands,["status"]);
+  assert.equal(h.reports[0].resumed,false);
+  assert.equal((await h.api.nativeMusicCommand({action:"resume"},()=>true)).ok,true);
+  assert.deepEqual(h.commands,["status","resume"]);
 });

@@ -50,6 +50,10 @@ The consolidated status is maintained in [`BEYONDREP_MASTER_CONTEXT.md`](BEYONDR
 - 2026-12-26 Coach chat persistence follow-up. A delayed device write could erase a newer transcript or approval card. In a controlled overlap, only 1 of 32 messages survived on the original code. The repair preserves all 32 in order with two storage commits, verifies account ownership, and keeps later status updates queued separately. Typed follow-ups wait for the local receipt before comparing against other windows. A five-second storage preflight deadline restores the draft without calling the AI provider. Synthetic local coverage only. Hosted CI, deployment and physical-device acceptance remain separate.
 
 - 2026-12-26 Coach follow-up verification. Typed corrections now carry the current turn's device read forward. Watch relays stop at failed or missing receipts, report unattempted steps within the existing three-action limit and recheck account scope after asynchronous reads and saves. A new watch request and a follow-up after a read cannot claim a dropped change succeeded using the model's own text in place of a tool receipt. All 88 focused local checks passed. Physical Watch and real-provider behavior remain open.
+## Dec 29 · Run 1 audio checks
+
+See [workout sound ownership](WORKOUT_SOUND_OWNERSHIP.md) and test/workout-continuity.test.cjs. Foreground rest handoff is conditional on both sides advertising support. No signed distribution. Hardware release gate remains open.
+
 ## 2026-12-27 · Coach scheduling and Support triage candidate
 
 - A one-time move from today to a weekday across a week boundary now opens the existing dated review for the upcoming day. Occupied destinations remain protected.
