@@ -3582,6 +3582,20 @@ function planFinishedCard(p) {
     <div class="row wrap"><a class="btn pri" href="#build">Build my next plan</a><button class="btn" data-act="restartPlan">Run it again from week 1</button></div>
     <p class="small mute">Your history, records and last weights carry over either way.</p></section>`;
 }
+function weeklyDayPreview(p,d) {
+        const phaseBookends=window.RWWorkoutPhases?.plannedPhaseOrder?.(d,trainingProfile(p).limits||[],workoutCategory(d)||"general",id=>plannedPhaseActivityFits(id,p))?.bookends||{};
+        const phaseRow=phase=>{
+          const row=phaseBookends[phase];
+          return row?`<div class="li plan-phase-item" data-planned-phase="${phase}"><span class="grow"><b>${esc(row.label)}</b><span class="small mute">${esc(row.description)} · Optional</span></span></div>`:"";
+        };
+  return `${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
+        <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
+          const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
+          const detail = [perSet ? "" : it.load,it.rest ? `rest ${restLabel(it.rest)}` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
+          const art = exerciseArt(exOf(it.exId));
+          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(S.exerciseNames?.[it.exId] || it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
+        }).join("")}${phaseRow("cooldown")}</div>`;
+}
 VIEWS.plan = () => {
   const p = prog(), library = Object.values(PROGS);
   const plans = library.filter(plan=>!RWDB.isArchivedPlan(plan)||plan.id===p?.id);
@@ -3626,21 +3640,10 @@ VIEWS.plan = () => {
       <div class="seg plan-weeks" role="tablist" aria-label="Week">${Array.from({length:p.weeksTotal},(_,i) => `<button role="tab" aria-selected="${i+1 === wk}" class="${i+1 === wk ? "on" : ""}" data-act="planWeek" data-wk="${i+1}">Wk ${i+1}${i+1 === current ? " •" : ""}</button>`).join("")}</div>
       ${block.note ? `<p class="small mute plan-phase-note">${esc(block.note)}</p>` : ""}
       ${days.length ? days.map(d => {
-        const phaseBookends=window.RWWorkoutPhases?.plannedPhaseOrder?.(d,trainingProfile(p).limits||[],workoutCategory(d)||"general",id=>plannedPhaseActivityFits(id,p))?.bookends||{};
-        const phaseRow=phase=>{
-          const row=phaseBookends[phase];
-          return row?`<div class="li plan-phase-item" data-planned-phase="${phase}"><span class="grow"><b>${esc(row.label)}</b><span class="small mute">${esc(row.description)} · Optional</span></span></div>`:"";
-        };
         return `<div class="card plan-session">
         <div class="row between plan-session-head"><div><span class="tag">${DOWL[d.dow]}</span><h3>${esc(d.name)}</h3><span class="small mute">${d.items.filter(i=>i.kind!=="warmup").length} exercise${d.items.filter(i=>i.kind!=="warmup").length===1 ? "" : "s"} · about ${estMinutes(d)} min</span></div>
         <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm${upNext&&upNext.wk===wk&&upNext.day?.dow===d.dow?" pri":""}" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
-        ${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
-        <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
-          const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
-          const detail = [perSet ? "" : it.load,it.rest ? `rest ${restLabel(it.rest)}` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
-          const art = exerciseArt(exOf(it.exId));
-          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(S.exerciseNames?.[it.exId] || it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
-        }).join("")}${phaseRow("cooldown")}</div>
+        <details open class="weekly-preview"><summary style="cursor:pointer;padding:10px 0">Workout details</summary>${weeklyDayPreview(p,d)}</details>
         ${workoutPlanLocks(p,d,wk)}
       </div>`;}).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
     </section>
@@ -5718,7 +5721,7 @@ VIEWS.train = () => {
     <p class="small mute">Just want to lift today? Start a <button type="button" class="linkish" data-act="startEmpty">Blank workout</button>${window.RWMyWorkouts?' or open <a href="#workouts">Workouts</a>':""}.</p></div>`;
     return `<div class="stack train-ready"><h1>Plan</h1>
     ${today ? `<button class="btn pri train-start-today" data-act="startDay" data-dow="${today.day.dow}" data-wk="${today.wk}">${ic("play",20)} Start today’s workout: ${esc(today.day.name)}</button>` : ""}
-    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
+    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<details class="weekly-preview"><summary class="li train-session" style="cursor:pointer;list-style:none"><span class="row" style="width:100%"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span><span aria-hidden="true" class="weekly-chevron">${ic("chev",18)}</span></span></summary><div class="stack" style="padding:0 12px 14px">${weeklyDayPreview(p,d)}<button type="button" class="btn pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">${ic("play",18)} Start workout</button></div></details>`).join("")}</div></section>`
     : `<section class="card train-schedule"><h2>${esc(p.name)}</h2><p class="mute">This plan has finished or hasn’t started yet.</p><a class="btn" href="#plan">Open Plans</a></section>`}
     <div class="row train-tools"><button type="button" class="btn" data-act="newPlanChoice">New plan</button><button class="btn" data-act="startEmpty">${ic("plus",18)} Blank workout</button></div></div>`;
   }
