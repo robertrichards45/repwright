@@ -21331,8 +21331,10 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       if (meta?.voice && name === "beyondrep_set" && !String(meta.heard || "").trim())
         return {ok:false, saved:false, recovery:"needs_user_input", text:"I couldn’t hear that clearly, so nothing was logged. Say the set again."};
       coachSetWords = meta?.voice ? String(meta.heard || "") : null;
+      const prevReviewId = coachExpectedReviewId;
+      if (meta && Object.hasOwn(meta, "reviewId")) coachExpectedReviewId = meta.reviewId;
       realtimeToolHistoryDepth++;
-      try { return await coachExecuteAgreed(name, args, meta?.talk); } finally { coachSetWords = null; realtimeToolHistoryDepth--; }
+      try { return await coachExecuteAgreed(name, args, meta?.talk); } finally { coachSetWords = null; coachExpectedReviewId = prevReviewId; realtimeToolHistoryDepth--; }
     },
     sheet, closeSheet, context:previewOnly ? undefined : () => coachSystem("", {voice:true}), onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
@@ -24675,18 +24677,22 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "review") {
     const pending = typeof pendingCoachChange === "function" ? pendingCoachChange() : null;
     if (!pending) return { ok: false, saved: false, text: "No change card is waiting, so nothing was saved or cancelled." };
+    const expectedId = typeof coachExpectedReviewId !== "undefined" ? coachExpectedReviewId : undefined;
+    if (expectedId !== undefined && pending.id !== expectedId)
+      return { ok: false, saved: false, text: "The review changed. Check the current proposal before confirming it." };
     const norm = v => RWCoachActions.normalize(String(v || ""));
-    const latest = norm([...CHAT].reverse().find(m => m.role === "user")?.content), said = norm(c.agreed);
+    const sourceChat = Array.isArray(typeof coachVoiceTalk !== "undefined" ? coachVoiceTalk : null) ? coachVoiceTalk : CHAT;
+    const latest = norm([...sourceChat].reverse().find(m => m.role === "user")?.content), said = norm(c.agreed);
     if (!said || !latest || !(latest === said || latest.includes(said)))
-      return { ok: false, saved: false, text: "agreed must be the athlete's own words from their latest message. Nothing changed." };
+      return { ok: false, saved: false, pending: true, text: "agreed must be the athlete's own words from their latest message. Nothing changed." };
     if (c.decision === "cancel") {
       await cancelCoachChange(pending.id);
-      return { ok: true, saved: false, text: `Cancelled “${pending.title}”. Nothing changed.` };
+      return { ok: true, saved: false, pending: false, text: `Cancelled “${pending.title}”. Nothing changed.` };
     }
     const result = await confirmCoachChange(pending.id, false);
     const card = CHAT.find(m => m.change?.id === pending.id)?.change;
     const saved = card?.status === "saved";
-    return { ok: !!(result?.ok || saved), saved, verified: saved,
+    return { ok: !!(result?.ok || saved), saved, verified: saved, pending: card?.status === "pending",
       text: saved ? `Saved “${pending.title}” as the card showed.` : result?.message || `“${pending.title}” wasn't saved${card?.status ? ` (${card.status})` : ""}. Tell them what to do next.` };
   }
 
@@ -24722,11 +24728,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       });
       return { ok: true, saved: false, pending: true, text: `Prepared for review: delete ${target.name}.` };
     }
-    // save: exercises by library name, each as planned sets in the person's units.
+    // save: exercises by library name (including saved custom exercises), each as planned sets in the person's units.
     const units = S.settings.units, missing = [], exercises = [];
+    const mywLib = typeof coachSwapLibrary === "function" ? coachSwapLibrary() : (typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []));
     for (const e of c.exercises) {
-      const x = RWCoachActions.matchExercise(e.exercise, coachKnownExercises(), []);
-      if (!x) { missing.push(e.exercise); continue; }
+      const x = RWCoachActions.matchReplacement?.(e.exercise, mywLib, []) || RWCoachActions.matchExercise(e.exercise, mywLib, []);
+      if (!x || x.reference) { missing.push(e.exercise); continue; }
       const w = e.weight != null && e.weight > 0 ? String(e.weight) : "";
       exercises.push({ exId: x.id, rest: e.rest ?? (S.settings.restDefault ?? 90), note: "",
         rows: Array.from({ length: e.sets }, () => ({ t: "n", w, ...(w ? { u: units } : {}), r: String(e.reps || "").replace(/\D+$/, "") })) });
@@ -26347,7 +26354,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     // Their own name for an exercise (Codex P1 on #1327): same checks and save as the exercise page, after a yes.
     if (c.exerciseName) {
-      const en = c.exerciseName, lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : EX;
+      const en = c.exerciseName, lib = typeof coachSwapLibrary === "function" ? coachSwapLibrary() : (typeof coachKnownExercises === "function" ? coachKnownExercises() : EX);
       const ex = RWCoachActions?.matchReplacement?.(en.exercise, lib, []) || byName(en.exercise);
       if (!ex?.id || ex.reference) return onlyThis("exerciseName", { ok: false, saved: false, text: `Couldn't find exercise "${en.exercise}". Nothing changed.` });
       const now = S.exerciseNames?.[ex.id] || "", wanted = en.name && en.name.toLowerCase() !== ex.n.toLowerCase() ? en.name : "";
@@ -26362,9 +26369,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     if (c.favoriteExercise) {
       const fe = c.favoriteExercise;
-      const lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []);
-      const ex = RWCoachActions?.matchExercise?.(fe.exercise, lib, []) || lib.find(x => String(x?.n || "").toLowerCase() === fe.exercise.toLowerCase());
-      if (!ex?.id) return { ok: false, saved: false, text: `Couldn't find exercise "${fe.exercise}".` };
+      const lib = typeof coachSwapLibrary === "function" ? coachSwapLibrary() : (typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []));
+      const ex = RWCoachActions?.matchReplacement?.(fe.exercise, lib, []) || RWCoachActions?.matchExercise?.(fe.exercise, lib, []) || lib.find(x => !x?.reference && String(x?.n || "").toLowerCase() === fe.exercise.toLowerCase());
+      if (!ex?.id || ex.reference) return { ok: false, saved: false, text: `Couldn't find exercise "${fe.exercise}".` };
       const prevFavs = Array.isArray(S.favorites) ? [...S.favorites] : [];
       const nextFavs = fe.favorite ? [...new Set([...prevFavs, ex.id])] : prevFavs.filter(id => id !== ex.id);
       S.favorites = nextFavs;
@@ -26539,9 +26546,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const label = evMeta?.label || eg.event;
       let liftId, liftName, targetLb;
       if (eg.event === "strength-milestone") {
-        const lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []);
-        const matched = RWCoachActions?.matchExercise?.(eg.lift, lib) || lib.find(x => String(x?.n || "").toLowerCase() === String(eg.lift || "").toLowerCase());
-        if (!matched?.id) return { ok: false, saved: false, text: `I couldn't find lift "${eg.lift}" in the exercise library for your strength milestone. Nothing changed.` };
+        const lib = typeof coachSwapLibrary === "function" ? coachSwapLibrary() : (typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []));
+        const matched = RWCoachActions?.matchReplacement?.(eg.lift, lib, []) || RWCoachActions?.matchExercise?.(eg.lift, lib) || lib.find(x => !x?.reference && String(x?.n || "").toLowerCase() === String(eg.lift || "").toLowerCase());
+        if (!matched?.id || matched.reference) return { ok: false, saved: false, text: `I couldn't find lift "${eg.lift}" in the exercise library for your strength milestone. Nothing changed.` };
         liftId = matched.id;
         liftName = matched.n;
         const unit = eg.targetUnit || S?.settings?.units || "lb";
@@ -27180,7 +27187,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
           ...(loads ? { maxLoads: { ...(gym.maxLoads || {}), ...loads } } : {}) }, known), `Updated the gym ${c.newName || gym.label}.`);
       }
       // remove_equipment_limit: every saved limit for that exercise at this gym.
-      const ex = RWCoachActions.matchExercise(String(c.exercise || ""), coachKnownExercises(), []);
+      const limitLib = typeof coachSwapLibrary === "function" ? coachSwapLibrary() : (typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []));
+      const ex = RWCoachActions.matchReplacement?.(String(c.exercise || ""), limitLib, []) || RWCoachActions.matchExercise(String(c.exercise || ""), limitLib, []);
       const limits = ex ? (gym.loadLimits || []).filter(l => l.exerciseId === ex.id) : [];
       if (!limits.length) return { ok: true, saved: false, text: `${gym.label} has no saved limit for ${ex?.n || c.exercise}.` };
       return await saveGyms(() => limits.reduce((cur, l) => NG.forgetLoadLimit(cur, gym.id, l.exerciseId, l.basis, known), raw), `Removed the ${ex.n} limit at ${gym.label}.`);
@@ -27607,7 +27615,8 @@ const COACH_READS={
         waterMl:recap.water||null};
     }
     const now=Date.now(),days=Math.max(1,Math.min(365,Number(a?.days)||30)),since=now-days*864e5;
-    const named=a?.exercise?RWCoachActions.matchExercise(String(a.exercise),coachKnownExercises(),[]):null;
+    const histLib=typeof coachSwapLibrary==="function"?coachSwapLibrary():(typeof coachKnownExercises==="function"?coachKnownExercises():(typeof EX!=="undefined"?EX:[]));
+    const named=a?.exercise?(RWCoachActions.matchReplacement?.(String(a.exercise),histLib,[])||RWCoachActions.matchExercise(String(a.exercise),histLib,[])):null;
     if(a?.exercise&&!named)return {error:"no exercise with that name"};
     const formatSet=(e,z)=>{
       const isCardio=e.kind==="cardio"||(!(Number(z.w)>0||Number(z.r)>0)&&(z.min!=null||z.dist!=null||z.hr!=null));
@@ -27644,7 +27653,8 @@ const COACH_READS={
     return paged?{totalMatching:valid.length,offset,limit,sessions:rows}:rows;
   },
   exercise(a){
-    const x=RWCoachActions.matchExercise(String(a?.exercise||""),coachKnownExercises(),[]);
+    const exLib=typeof coachSwapLibrary==="function"?coachSwapLibrary():(typeof coachKnownExercises==="function"?coachKnownExercises():(typeof EX!=="undefined"?EX:[]));
+    const x=RWCoachActions.matchReplacement?.(String(a?.exercise||""),exLib,[])||RWCoachActions.matchExercise(String(a?.exercise||""),exLib,[]);
     if(!x)return {error:"no exercise with that name"};
     const now=Date.now(),unit=S.settings.units==="kg"?"kg":"lb",rows=[];
     let best=null,matching=0;
@@ -27695,7 +27705,16 @@ const COACH_READS={
     }
     // A display cap must not turn a recent maximum into a lifetime record.
     const comparable=best&&bases.size===1;
-    return {exercise:x.n,kind:x.kind||undefined,sessions:rows,omittedSessions:matching-rows.length,
+    const rawSetup=(S.exSetup||{})[x.id];
+    const setup=rawSetup&&typeof rawSetup==="object"?(() => {
+      const o={...(rawSetup.seat?{seat:rawSetup.seat}:{}),...(rawSetup.grip?{grip:rawSetup.grip}:{}),...(rawSetup.attachment?{attachment:rawSetup.attachment}:{}),...(rawSetup.note?{note:rawSetup.note}:{}),...(rawSetup.step>0?{step:rawSetup.step,stepUnit:rawSetup.stepUnit||"lb"}:{})};
+      return Object.keys(o).length?o:undefined;
+    })():undefined;
+    const pinnedNotes=Array.isArray(S.notes?.[x.id])?S.notes[x.id].filter(n=>n&&(typeof n==="string"||n.pinned)).map(n=>typeof n==="string"?n:n.text).filter(Boolean).slice(0,10):[];
+    const customName=S.exerciseNames?.[x.id]||undefined;
+    const favorite=Array.isArray(S.favorites)&&S.favorites.includes(x.id)?true:undefined;
+    return {exercise:x.n,kind:x.kind||undefined,...(x.custom?{custom:true}:{}),...(customName?{customName}:{}),...(favorite?{favorite}:{}),
+      ...(setup?{setup}:{}),...(pinnedNotes.length?{pinnedNotes}:{}),sessions:rows,omittedSessions:matching-rows.length,
       bestEstMax:comparable?Math.round(best.value):null,bestEstMaxUnit:comparable?unit:undefined,
       bestEstMaxDate:comparable?ymd(new Date(best.start)):undefined,bestEstMaxBasis:comparable?[...bases][0]||undefined:undefined,
       mixedLoadBases:bases.size>1||undefined};
@@ -28272,10 +28291,15 @@ async function coachSaveAgreed(r){
 }
 // The same tool call apart from the agreement, so a yes in any wording answers the review already on screen.
 const coachSameCall=(a,b)=>{const flat=v=>JSON.stringify(v,(k,x)=>["agreed","consent","reason","summary","title"].includes(k)?undefined:x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(y=>[y,x[y]])):x);return !!a&&!!b&&flat(a)===flat(b);};
+let coachVoiceTalk=null, coachExpectedReviewId=undefined;
 async function coachExecuteAgreed(name,args,talk){
+  const isReview=name==="beyondrep_review"||name==="review";
   const calls=Array.isArray(args?.calls)?args.calls:null, words=args?.agreed||calls?.find(x=>x?.agreed)?.agreed;
-  const holds=typeof words==="string"&&(calls||[{...args,tool:name}]).every(x=>coachAgreed(x,words,talk));
-  let r=await coachExecuteUnifiedTool(name,args);
+  const holds=!isReview&&typeof words==="string"&&(calls||[{...args,tool:name}]).every(x=>coachAgreed(x,words,talk));
+  const prevTalk=coachVoiceTalk;
+  coachVoiceTalk=Array.isArray(talk)?talk:null;
+  let r;
+  try{r=await coachExecuteUnifiedTool(name,args);}finally{coachVoiceTalk=prevTalk;}
   if(!holds)return r;
   r=await coachSaveAgreed(r);
   const texts=[r?.text];

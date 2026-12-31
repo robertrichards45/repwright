@@ -1202,6 +1202,8 @@ window.RWLiveCoach = (() => {
       return true;
     }
 
+    const isReadOnlyVoiceTool = name => name === "beyondrep_read" || name === "beyondrep_coach_analyze" || name === "beyondrep_latest_set";
+    const isReviewVoiceTool = name => name === "beyondrep_confirm" || name === "beyondrep_review";
     function queueChangeTool(current,data) {
       if(call!==current||(!changeTurn&&!setCapture&&!onUnifiedTool)||!current.events||!firstToolDelivery(current,data.call_id))return;
       const interruption=current.interruption;
@@ -1219,8 +1221,8 @@ window.RWLiveCoach = (() => {
       // A full mutation backlog must leave a slot for its own approval or cancellation.
       const queue=current.actionQueue??=Q?new Q(LIVE_ACTION_QUEUE_MAX+1):[];
       const job={data,valid,source};
-      const prioritizeConfirmation=data.name==="beyondrep_confirm"&&current.pendingToolReview;
-      const capacity=LIVE_ACTION_QUEUE_MAX+(data.name==="beyondrep_confirm"?1:0);
+      const prioritizeConfirmation=isReviewVoiceTool(data.name)&&current.pendingToolReview;
+      const capacity=LIVE_ACTION_QUEUE_MAX+(isReviewVoiceTool(data.name)?1:0);
       const queued=queue.length<capacity && (prioritizeConfirmation?queue.unshift(job):queue.push(job));
       if(!queued){
         current.queueRejected=(current.queueRejected||0)+1;
@@ -1232,7 +1234,6 @@ window.RWLiveCoach = (() => {
       current.maxActionQueue=Math.max(current.maxActionQueue||0,queue.length);
       if(!current.actionsDraining&&!current.inputSpeech)void drainChangeTools(current);
     }
-    const isReadOnlyVoiceTool = name => name === "beyondrep_read" || name === "beyondrep_coach_analyze" || name === "beyondrep_latest_set";
     // Use the athlete's own transcript, even if the model paraphrased "no"
     // as approval. Never borrow a previous turn while transcription catches up.
     function reviewAnswer(current,source){
@@ -1285,7 +1286,7 @@ window.RWLiveCoach = (() => {
           if(current.inputSpeech||current.awaitingSpeech)break;
           const job=current.actionQueue.peek?.()||current.actionQueue[0];
           if(!job)break;
-          if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(job.data.name))break;
+          if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(job.data.name)&&job.data.name!=="beyondrep_review")break;
           current.actionQueue.shift();
           if(!job.valid()){
             if(typeof current.actionQueue.invalidated==="number")current.actionQueue.invalidated++;
@@ -1297,18 +1298,18 @@ window.RWLiveCoach = (() => {
             // A proposed change is a deliberate pause point. Keep later mutations
             // ordered behind it, but allow confirmations and read-only tools to jump
             // ahead so users can clarify or confirm a proposed change without stalling.
-            if(current.pendingToolReview&&job.data.name!=="beyondrep_confirm"){
+            if(current.pendingToolReview&&!isReviewVoiceTool(job.data.name)){
               const waiting=Array.isArray(current.actionQueue.items)?current.actionQueue.items:current.actionQueue;
               if(Array.isArray(waiting)&&waiting.length>1){
-                const priority=waiting.filter(item=>item?.data?.name==="beyondrep_confirm"||isReadOnlyVoiceTool(item?.data?.name));
+                const priority=waiting.filter(item=>isReviewVoiceTool(item?.data?.name)||isReadOnlyVoiceTool(item?.data?.name));
                 if(priority.length){
-                  const remainder=waiting.filter(item=>item?.data?.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(item?.data?.name));
+                  const remainder=waiting.filter(item=>!isReviewVoiceTool(item?.data?.name)&&!isReadOnlyVoiceTool(item?.data?.name));
                   if(Array.isArray(current.actionQueue.items)) current.actionQueue.items=[...priority,...remainder];
                   else current.actionQueue.splice(0,waiting.length,...priority,...remainder);
                 }
               }
               const nextQueued=current.actionQueue.peek?.()||current.actionQueue[0];
-              if(!nextQueued||(nextQueued.data.name!=="beyondrep_confirm"&&!isReadOnlyVoiceTool(nextQueued.data.name)))break;
+              if(!nextQueued||(!isReviewVoiceTool(nextQueued.data.name)&&!isReadOnlyVoiceTool(nextQueued.data.name)))break;
             }
           }
         }
@@ -1317,7 +1318,7 @@ window.RWLiveCoach = (() => {
       }catch{}finally{
         current.actionsDraining=false;
         const next=current.actionQueue?.peek?.()||current.actionQueue?.[0];
-        if(call===current&&!current.inputSpeech&&!current.awaitingSpeech&&(next?.data?.name==="beyondrep_confirm"||isReadOnlyVoiceTool(next?.data?.name)))
+        if(call===current&&!current.inputSpeech&&!current.awaitingSpeech&&(isReviewVoiceTool(next?.data?.name)||isReadOnlyVoiceTool(next?.data?.name)))
           void drainChangeTools(current);
       }
     }
@@ -1349,7 +1350,57 @@ window.RWLiveCoach = (() => {
         }
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command"].includes(data.name)){
+        else if(onUnifiedTool&&data.name==="beyondrep_review"){
+          const proposal=current.proposalSource;
+          const sameProposal=proposal && (source.turn<=proposal.turn ||
+            (source.response && source.response===proposal.response) ||
+            (source.input && source.input===proposal.input));
+          if(source.turn<=current.reviewDecisionTurn)
+            result={ok:false,saved:false,pending:!!current.pendingToolReview,text:"This answer was already handled. No additional change was made."};
+          else if(sameProposal)
+            result={ok:false,saved:false,pending:true,text:"Nothing was saved. Wait for a new answer to the review."};
+          else if(proposal){
+            const answer=await reviewAnswer(current,source);
+            if(!valid())return false;
+            if(getReviewId && (getReviewId()??null)!==(proposal.reviewId??null))
+              result={ok:false,saved:false,text:"The review changed. Check the current proposal before confirming it."};
+            else if(answer && !deciding && source.turn===current.inputTurn && current.proposalSource===proposal){
+              current.reviewDecisionTurn=source.turn;
+              current.voiceDecision=true;
+              try {
+                controls();
+                result=await onUnifiedTool(data.name,args,{voice:true,talk:[{role:"user",content:answer}],heard:answer,...(getReviewId?{reviewId:proposal.reviewId??null}:{})});
+              } finally {
+                current.voiceDecision=false;
+                if(call===current)controls();
+              }
+            }else result={ok:false,saved:false,pending:true,text:"I couldn’t verify your answer. Please repeat it or use the review buttons."};
+          }else{
+            const expectedReviewId=getReviewId?(getReviewId()??null):undefined;
+            const talkMeta=await agreedTalk(args);
+            if(!valid())return false;
+            if(getReviewId && (getReviewId()??null)!==expectedReviewId)
+              result={ok:false,saved:false,text:"The review changed. Check the current proposal before confirming it."};
+            else{
+              result=await onUnifiedTool(data.name,args,{voice:true,...talkMeta,heard:"",...(getReviewId?{reviewId:expectedReviewId}:{})});
+              if(result&&result.pending!==true)current.reviewDecisionTurn=source.turn;
+            }
+          }
+          const left=result&&result.pending!==true&&current.unfinished;
+          if(left&&onUnifiedTool&&valid()){
+            current.unfinished=null;
+            if(result.saved===true&&Date.now()-left.at<10*60e3){
+              const more=await onUnifiedTool("beyondrep_batch",{calls:left.calls},{voice:true,heard:""});
+              if(valid()&&more){
+                if(more.unfinished?.length)current.unfinished={calls:more.unfinished,at:Date.now()};
+                if(more.pending){current.proposalSource={...source,turn:current.inputTurn||0,reviewId:more.reviewId??getReviewId?.()??null};current.pendingToolReview=true;}
+                result={...result,pending:more.pending===true,question:more.question===true,saved:result.saved===true||more.saved===true,
+                  text:`${result.text} THE NEXT PART of the same request ${more.pending?"is NOT saved yet; tell them what it is and ask for a yes":"was run"}: ${more.text}`};
+              }
+            }
+          }
+        }
+        else if(onUnifiedTool&&/^beyondrep_[a-z_]+$/.test(data.name)&&!["beyondrep_change","beyondrep_confirm","beyondrep_command","beyondrep_review"].includes(data.name)){
           result=await onUnifiedTool(data.name,args,{voice:true,...await agreedTalk(args),heard:data.name==="beyondrep_set"?await heardWords():""});
           if(valid()){
             // Screen-owned flows like beyondrep_problem_report are submitted/closed in the report sheet rather than via beyondrep_confirm, so never lock the voice tool queue on them.
@@ -1405,9 +1456,9 @@ window.RWLiveCoach = (() => {
       if (!valid()) return false;
       // Structured tools and legacy changes share the same review boundary.
       // A deferred proposal must not reuse the answer which unblocked it.
-      if(data.name==="beyondrep_confirm"){
+      if(isReviewVoiceTool(data.name)){
         if(current.pendingToolReview)settleVoiceReview(current,result);
-      }else if(result?.pending===true){
+      }else if(result?.pending===true&&data.name!=="beyondrep_problem_report"&&result?.screenOwned!==true){
         current.pendingToolReview=true;
         current.proposalSource={...source,turn:current.inputTurn||0,reviewId:result.reviewId??getReviewId?.()??null};
       }
@@ -1421,7 +1472,7 @@ window.RWLiveCoach = (() => {
       // couldn't be verified are never retried.
       const turnKey = String(current.lastInputItem || "none"); // each retry is a new reply, so count by what they said
       if (current.retryTurn !== turnKey) { current.retryTurn = turnKey; current.retries = 0; }
-      const fixable = result?.ok === false && !result.pending && !result.question && !result.needsInput && result.refused !== "safety" && !["unverified","timeout"].includes(result.reason) && data.name !== "beyondrep_set" && data.name !== "beyondrep_confirm";
+      const fixable = result?.ok === false && !result.pending && !result.question && !result.needsInput && result.refused !== "safety" && !["unverified","timeout"].includes(result.reason) && data.name !== "beyondrep_set" && !isReviewVoiceTool(data.name);
       const next = !fixable ? null : current.retries++ < 2
         ? result.coachCheck ? "Don't read this out and don't ask them to choose. Pick the best option yourself and send the whole call again now, keeping its other parts; if they asked for it exactly this way, send it again unchanged."
           : "Don't read this out yet. Correct the call, read what you were missing, or use another beyondrep_* tool that gets the same result. Don't repeat the same call."
