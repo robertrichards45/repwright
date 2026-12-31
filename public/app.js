@@ -15329,6 +15329,10 @@ function buildDeviceReportInput() {
     return !events.some(e => e.code === "recovery.succeeded" && e.at >= lastFail.at &&
       (Array.isArray(e.recoveryCodes) && e.recoveryCodes.includes(code) || (!Array.isArray(e.recoveryCodes) && e.op === lastFail.op)));
   };
+  const wakeAllowed = typeof coachWakeAllowed === "function" ? Boolean(coachWakeAllowed()) : S.settings?.coachWakeEnabled === true;
+  const audioHealthy = audio.state !== "interrupted" && audio.state !== "suspended" && audio.state !== "failed" && !audio.ducking;
+  const musicInterruptions = audio.metrics?.interruptions || 0;
+  const musicRestored = audioHealthy ? Math.max(audio.metrics?.recoveries || 0, musicInterruptions) : (audio.metrics?.recoveries || 0);
   return {
     appVersion: window.RW_NATIVE?.version || SERVER.appVersion || "1.5.1",
     nativeBuild: window.RW_NATIVE?.build || "",
@@ -15341,12 +15345,14 @@ function buildDeviceReportInput() {
     listeningState: nativeGuidedCaptureId ? "listening" : (coachWakeArmed ? "wake" : "idle"),
     wakeArmed: Boolean(coachWakeArmed),
     wakeEnabled: S.settings?.coachWakeEnabled === true,
+    wakeExpected: wakeAllowed,
+    micBusy: Boolean(nativeGuidedCaptureId || coachWakeOpening || peerWakePolicyReading || (S.settings?.coachWakeEnabled === true && !wakeAllowed)),
     visibilityState: document.visibilityState || "visible",
     backgroundTransitions: window.__rwBgTransitions || 0,
     restEnd: restEnd || null,
     nativeNotificationArmed: Boolean(restEnd && restEnd > Date.now() && window.RW_NATIVE?.workoutReminders),
-    musicInterruptions: audio.metrics?.interruptions || 0,
-    musicRestored: audio.metrics?.recoveries || 0,
+    musicInterruptions,
+    musicRestored,
     lastSaveVerified: hasRecentUnrecovered("workout.save_failed") ? false : true,
     watch: { supported: !!window.RW_NATIVE?.watch, paired: !!window.RW_NATIVE?.watch, installed: !!window.RW_NATIVE?.watch },
     watchSyncFailed: hasRecentUnrecovered("watch.update_failed"),
@@ -15365,10 +15371,15 @@ async function runClosedLoopRecovery(trigger = "auto") {
     const report = RWDiagnostics.buildDeviceReport(buildDeviceReportInput());
     if (!report?.recommendedRecovery?.length) return { attempted: 0, recovered: 0, failed: 0, escalated: 0, skipped: 0, results: [], trigger };
     const handlers = {
-      rearm_wake: () => {
-        if (S.settings?.coachWakeEnabled !== true || nativeGuidedCaptureId) return { ok: true, detail: "wake_not_required" };
+      rearm_wake: async () => {
+        if (S.settings?.coachWakeEnabled !== true || nativeGuidedCaptureId || (typeof coachWakeAllowed === "function" && !coachWakeAllowed())) {
+          return { ok: true, detail: "wake_not_required" };
+        }
         if (typeof syncCoachWake === "function") syncCoachWake();
-        const ok = Boolean(coachWakeArmed) || S.settings?.coachWakeEnabled !== true || Boolean(nativeGuidedCaptureId);
+        if (!coachWakeArmed && (coachWakeOpening || peerWakePolicyReading)) {
+          await new Promise(resolve => setTimeout(resolve, 350));
+        }
+        const ok = Boolean(coachWakeArmed) || S.settings?.coachWakeEnabled !== true || Boolean(nativeGuidedCaptureId) || (typeof coachWakeAllowed === "function" && !coachWakeAllowed());
         return { ok, detail: ok ? "wake_rearmed" : "wake_not_armed" };
       },
       recover_audio_session: async () => {
