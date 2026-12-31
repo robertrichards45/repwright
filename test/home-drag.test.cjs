@@ -1,0 +1,165 @@
+// Behavioral tests for click-and-drag Home (#today) screen organization (desktop mouse,
+// touch long-press, Organize Home grips, Customize Today grips, rollback on cancel/save failure,
+// and Coach structured dashboardLayout primaryOrder parity).
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fs = require("node:fs");
+const U = require("../public/coach-unified-tools.js");
+
+const src = fs.readFileSync(require.resolve("../public/app.js"), "utf8");
+const logic = src.slice(src.indexOf("const TODAY_PRIMARY_CARDS ="), src.indexOf("// Drag the middle tabs"));
+
+function createHarness(initialLayout) {
+  const S = { settings: initialLayout ? { dashboardLayout: initialLayout } : {} };
+  let saves = 0, fail = false, renders = 0;
+  const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const api = Function(
+    "S", "saveState", "warnSave", "render", "esc",
+    logic + "; return { todayLayout, mergeVisibleTodayOrder, tagTodayCard, bindHomeCardDrag, saveDraggedTodayLayout, setOrganize: v => { todayOrganizeMode = v; } };"
+  )(
+    S,
+    async () => { if (fail) throw new Error("offline"); saves++; },
+    () => {},
+    () => { renders++; },
+    esc
+  );
+  return { S, api, getSaves: () => saves, getRenders: () => renders, setFail: v => { fail = v; } };
+}
+
+test("mergeVisibleTodayOrder reorders visible cards while preserving hidden/empty card positions", () => {
+  const { api } = createHarness();
+  const full = ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"];
+  // Suppose only recovery, reminders, and progress are visible; user drags progress above recovery
+  const merged = api.mergeVisibleTodayOrder(full, ["progress", "recovery", "reminders"]);
+  assert.deepEqual(merged, ["progress", "travel", "recovery", "body", "nutrition", "goals", "phases", "reminders"]);
+});
+
+test("bindHomeCardDrag supports mouse drag, touch long-press, Organize grip drag, interactive guard, cancel, and save rollback", async () => {
+  const h = createHarness({
+    order: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"],
+    hidden: ["nutrition", "phases"],
+    primaryOrder: ["workout", "coach"],
+  });
+  const handlers = {};
+  const makeRow = (key, idx, height = 100) => ({
+    style: { cssText: "" },
+    isConnected: true,
+    dataset: { todayCard: key },
+    classList: { add() {}, remove() {} },
+    closest(sel) {
+      if (sel === "[data-today-card]") return this;
+      return null;
+    },
+    getBoundingClientRect: () => ({ left: 0, top: idx * 120, width: 320, height }),
+    setPointerCapture() {},
+    hasPointerCapture: () => false,
+    releasePointerCapture() {},
+  });
+  const rows = [makeRow("recovery", 0), makeRow("travel", 1, 0), makeRow("reminders", 2), makeRow("progress", 3)];
+  const root = {
+    isConnected: true,
+    querySelectorAll: () => rows,
+    addEventListener: (type, fn) => { handlers[type] = fn; },
+  };
+  h.api.bindHomeCardDrag(root, {
+    selector: "[data-today-card]",
+    attr: "todayCard",
+    gripSelector: "[data-home-grip]",
+    gripOnly: false,
+    getKeys: () => h.api.todayLayout().order,
+    commit: next => h.api.saveDraggedTodayLayout("secondary", next),
+  });
+
+  // 1. Clicking an interactive button inside a card must NOT start a drag
+  const buttonTarget = {
+    closest(sel) {
+      if (sel.includes("button")) return {};
+      if (sel === "[data-today-card]") return rows[0];
+      return null;
+    },
+  };
+  handlers.pointerdown({ isPrimary: true, button: 0, pointerId: 1, pointerType: "mouse", clientX: 20, clientY: 20, target: buttonTarget });
+  handlers.pointermove({ isPrimary: true, button: 0, pointerId: 1, pointerType: "mouse", clientX: 20, clientY: 380, target: buttonTarget });
+  handlers.pointerup({ isPrimary: true, button: 0, pointerId: 1, pointerType: "mouse", clientX: 20, clientY: 380, target: buttonTarget });
+  await Promise.resolve();
+  assert.equal(h.getSaves(), 0, "button click must not trigger card drag");
+
+  // 2. Cancelled drag must not save
+  const dragCard = async (row, toY, end = "pointerup", pointerType = "mouse", onGrip = false) => {
+    const startY = row.getBoundingClientRect().top + 20;
+    const target = {
+      closest(sel) {
+        if (onGrip && sel.includes("grip")) return {};
+        if (sel === "[data-today-card]") return row;
+        return null;
+      },
+    };
+    const ev = { isPrimary: true, button: 0, pointerId: 2, pointerType, clientX: 20, clientY: startY, target };
+    handlers.pointerdown(ev);
+    if (pointerType === "touch" && !onGrip) await new Promise(r => setTimeout(r, 370));
+    handlers.pointermove({ ...ev, clientY: toY });
+    handlers[end]({ ...ev, clientY: toY });
+    await Promise.resolve();
+  };
+
+  await dragCard(rows[0], 380, "pointercancel", "mouse");
+  assert.equal(h.getSaves(), 0);
+
+  // 3. Mouse drag moves recovery below progress (skipping zero-height travel) and persists
+  await dragCard(rows[0], 380, "pointerup", "mouse");
+  assert.equal(h.getSaves(), 1);
+  assert.deepEqual(
+    h.S.settings.dashboardLayout.order,
+    ["reminders", "travel", "progress", "body", "nutrition", "goals", "phases", "recovery"]
+  );
+
+  // 4. Touch drag on [data-home-grip] activates immediately (no 350ms wait)
+  await dragCard(rows[3], 20, "pointerup", "touch", true);
+  assert.equal(h.getSaves(), 2);
+
+  // 5. Save failure rolls back S.settings.dashboardLayout cleanly
+  const beforeFail = JSON.stringify(h.S.settings.dashboardLayout);
+  h.setFail(true);
+  await dragCard(rows[2], 380, "pointerup", "mouse");
+  await new Promise(setImmediate);
+  assert.equal(JSON.stringify(h.S.settings.dashboardLayout), beforeFail, "failed save must roll back dashboardLayout");
+});
+
+test("primary Home cards (workout and coach) reorder cleanly via saveDraggedTodayLayout and Coach dashboardLayout setting", async () => {
+  const h = createHarness();
+  assert.deepEqual(h.api.todayLayout().primaryOrder, ["workout", "coach"]);
+
+  await h.api.saveDraggedTodayLayout("primary", ["coach", "workout"]);
+  assert.equal(h.getSaves(), 1);
+  assert.deepEqual(h.S.settings.dashboardLayout.primaryOrder, ["coach", "workout"]);
+  assert.deepEqual(h.api.todayLayout().primaryOrder, ["coach", "workout"]);
+
+  // Coach structured tool supports primaryOrder and rejects invalid top card ids
+  const valid = U.checkSetting("dashboardLayout", {
+    order: ["progress", "recovery"],
+    hidden: ["travel"],
+    primaryOrder: ["coach", "workout"],
+  });
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.value.primaryOrder, ["coach", "workout"]);
+  assert.deepEqual(valid.value.order.slice(0, 2), ["progress", "recovery"]);
+
+  const invalid = U.checkSetting("dashboardLayout", {
+    order: ["progress"],
+    hidden: [],
+    primaryOrder: ["invalid_card"],
+  });
+  assert.equal(invalid.ok, false);
+});
+
+test("tagTodayCard does not inject drag bar into empty reminder/goal host divs", () => {
+  const h = createHarness();
+  h.api.setOrganize(true);
+  const emptyHost = h.api.tagTodayCard("goals", '<div id="fitnessGoalToday"></div>', "data-today-card", "Fitness goals");
+  assert.equal(emptyHost.includes("today-drag-bar"), false, "empty host must stay :empty");
+  assert.match(emptyHost, /data-today-card="goals"/);
+
+  const filledCard = h.api.tagTodayCard("progress", '<section class="fp-card"><h3>Progress</h3></section>', "data-today-card", "Training this week");
+  assert.match(filledCard, /data-today-card="progress"/);
+  assert.match(filledCard, /data-home-grip="progress"/);
+});
