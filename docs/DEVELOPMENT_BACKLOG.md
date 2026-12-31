@@ -12,7 +12,7 @@
 6. Complete or owner-approve deferrals for accounts/sync, payments, App Intents, Alice integration, live-model benchmarks, privacy/legal review and Android/Wear OS parity.
 7. Establish approved durable AI spend controls plus Railway backup/restore and monitoring evidence.
 8. Reconcile Coach, voice, timer, music, nutrition, wearable, QA and release registers after each meaningful change.
-9. Reproduce the 2026-12-21 Coach-review symptom on the target build/provider and complete the physical Apple Watch, native music and voice-transcript acceptance checks; keep the unresolved list current.
+9. Reproduce the 2026-12-21 Coach-review symptom on the target build/provider and complete the physical Apple Watch, native music and voice-transcript acceptance checks; keep the unresolved list current. Exercise the foreground rest handoff, lock transitions, Apple Music, Spotify, AirPods pauses, Watch microphone, calls and volume restoration on devices. Keep release on hold.
 10. On a paired Apple Watch/TestFlight build, verify interval phase transitions while the iPhone is locked/out of range, durable HR batch delivery and per-set averages, Watch Coach transcript/history, and the compact sync-status sheet. Automated Watch coverage passes, but native/device verification is still open.
 
 11. Resolved 2026-12-24: refreshed the seven previously unwired test files and added them to `npm test`; the complete local suite now passes 1,675/1,675 with no skips.

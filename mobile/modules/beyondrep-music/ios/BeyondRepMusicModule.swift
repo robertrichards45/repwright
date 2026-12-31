@@ -177,7 +177,7 @@ public class BeyondRepMusicModule: Module {
                 let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
           let rawOpts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
           let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOpts).contains(.shouldResume)
-          if type == .ended { CoachAudio.shared.ensure() }
+          CoachAudio.shared.interruption(began: type == .began, resume: shouldResume)
           self?.sendEvent("onAudioInterruption", [
             "type": type == .began ? "began" : "ended",
             "shouldResume": type == .ended ? shouldResume : false,
@@ -349,6 +349,14 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
   private var player: AVAudioPlayer?
   private var done: ((Bool) -> Void)?
   private var ducked = false
+  private var interrupted = false
+  private var activeUtterance: AVSpeechUtterance?
+
+  func interruption(began: Bool, resume: Bool) {
+    interrupted = began
+    if began { stop() }
+    else if resume { ensure() }
+  }
   private var watchdog: DispatchWorkItem?
   private lazy var synth: AVSpeechSynthesizer = {
     let synth = AVSpeechSynthesizer()
@@ -361,10 +369,11 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
 
   // Sets the one configuration if anything changed it (Live Coach's video-chat mode, an interruption, a reset).
   // Setting the same values again does nothing, so this is safe to call often.
-  @discardableResult func ensure(duck: Bool = false) -> Bool {
+  @discardableResult func ensure(duck: Bool? = nil) -> Bool {
+    guard !interrupted else { return false }
     let session = AVAudioSession.sharedInstance()
     var options = CoachAudio.baseOptions
-    if duck { options.insert(.duckOthers) }
+    if duck ?? ducked { options.insert(.duckOthers) }
     do {
       if session.category != .playAndRecord || session.mode != .default || session.categoryOptions != options {
         try session.setCategory(.playAndRecord, mode: .default, options: options)
@@ -379,6 +388,7 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
   func stop() {
     watchdog?.cancel(); watchdog = nil
     player?.stop(); player = nil
+    activeUtterance = nil
     if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
     finish(false)
   }
@@ -386,7 +396,7 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
   func play(data: Data, duck: Bool, completion: @escaping (Bool) -> Void) {
     stop()
     guard let next = try? AVAudioPlayer(data: data) else { completion(false); return }
-    begin(duck: duck, completion: completion)
+    guard begin(duck: duck, completion: completion) else { return }
     next.delegate = self
     player = next
     guard next.play() else { player = nil; finish(false); return }
@@ -395,6 +405,7 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
 
   func tone(frequency: Double, seconds: Double, volume: Double, completion: @escaping (Bool) -> Void) {
     let f = min(2000, max(100, frequency)), length = min(1.5, max(0.03, seconds)), level = min(1, max(0, volume))
+    guard done == nil else { completion(false); return }
     play(data: CoachAudio.toneWave(frequency: f, seconds: length, volume: level), duck: false, completion: completion)
   }
 
@@ -409,20 +420,18 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
     utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, r))
     utterance.pitchMultiplier = Float(min(2, max(0.5, pitch)))
     utterance.volume = Float(min(1, max(0, volume)))
-    begin(duck: duck, completion: completion)
+    guard begin(duck: duck, completion: completion) else { return }
+    activeUtterance = utterance
     synth.speak(utterance)
     arm(seconds: min(90, 4 + Double(clean.count) / 8))
   }
 
-  private func begin(duck: Bool, completion: @escaping (Bool) -> Void) {
+  private func begin(duck: Bool, completion: @escaping (Bool) -> Void) -> Bool {
+    // Do not tear down the wake microphone's session to start a clip.
+    guard ensure(duck: duck) else { completion(false); return false }
     done = completion
-    if duck {
-      // Ducking starts when the session is activated with duckOthers.
-      try? AVAudioSession.sharedInstance().setActive(false)
-      ducked = ensure(duck: true)
-    } else {
-      ensure()
-    }
+    ducked = duck
+    return true
   }
 
   private func arm(seconds: Double) {
@@ -433,13 +442,15 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
 
   private func finish(_ ok: Bool) {
     watchdog?.cancel(); watchdog = nil
+    activeUtterance = nil
     if ducked {
       ducked = false
-      // Bring the music back: drop duckOthers, let other apps know (notifyOthersOnDeactivation), then reactivate the
-      // same configuration for the microphone. If something still holds the session, removing duckOthers is enough.
-      ensure()
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-      ensure()
+      if !interrupted {
+        // End the temporary duck once. Never change the music transport. A call owns
+        // the session until iOS has actually delivered its end event.
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        ensure()
+      }
     }
     let callback = done
     done = nil
@@ -458,8 +469,14 @@ final class CoachAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDele
     finish(false)
   }
 
-  func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finish(true) }
-  func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finish(false) }
+  func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    guard utterance === activeUtterance else { return }
+    finish(true)
+  }
+  func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    guard utterance === activeUtterance else { return }
+    finish(false)
+  }
 
   // A sine tone with a soft attack and an exponential fade, as 16-bit mono WAV.
   static func toneWave(frequency: Double, seconds: Double, volume: Double) -> Data {

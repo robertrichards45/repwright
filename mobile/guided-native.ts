@@ -339,8 +339,10 @@ function queueCueMode(mode: Parameters<typeof setAudioModeAsync>[0]) {
 export async function playCoachSoundFile(path: string) {
   if (stopListening || typeof path !== 'string' || !/\/Library\/Sounds\/coach-[A-Za-z0-9-]{1,60}\.caf$/.test(path)) return false;
   if (nativeAudioAvailable) {
-    void playNativeClip(() => audioPlayFile(path, true), true);
-    return true;
+    // The clip's promise settles when it ends, but the notification handler has three seconds to answer before iOS
+    // plays its own copy on top. A clip that can't start says so at once; one still playing after a moment has started.
+    const played = playNativeClip(() => audioPlayFile(path, true), true).catch(() => false);
+    return Promise.race([played, new Promise<boolean>(resolve => setTimeout(() => resolve(true), 700))]);
   }
   stopCoachWake();
   wakeNextAt = Date.now() + 1800;

@@ -55,15 +55,11 @@ export async function appleMusicState(): Promise<string | null> {
   if (!music) return null;
   try { const r = await music.command('status', 'any', ''); return r?.ok ? String(r.state ?? '') : null; } catch { return null; }
 }
-// Starting the microphone can make iPhone pause Apple Music (owner report 2026-12-29: music stopped the instant the
-// Workout music sheet closed and the wake phrase listener started again). If Apple Music was playing just before the
-// microphone started and is paused about a second later, it is resumed once. Nothing happens when it was already
-// paused, when it's still playing, or when it was stopped on purpose (a stopped player isn't resumed).
-// The app reports each time this happens (where: 'wake' | 'listen'), so a device test shows whether the microphone
-// start is what pauses the music.
+// A status change cannot distinguish a microphone interruption from AirPods, Control
+// Center or the Music app. Observe the transition, never send transport commands.
 let musicGuardReporter: ((detail: { where: string; resumed: boolean }) => void) | null = null;
 // A pause or stop the person asked for in the app (Workout music, a voice command) is never undone by the guard
-// (Codex P2 on #1320). A pause from headphone buttons in that same second can't be told apart and isn't covered.
+// and is already accounted for, so omit it from this diagnostic.
 let explicitPauseAt = 0;
 export function onMusicGuard(report: (detail: { where: string; resumed: boolean }) => void) { musicGuardReporter = report; }
 export function guardAppleMusicAcrossMicStart(before: string | null, stillWanted: () => boolean = () => true, where = 'mic'): void {
@@ -73,9 +69,7 @@ export function guardAppleMusicAcrossMicStart(before: string | null, stillWanted
     if (!stillWanted() || explicitPauseAt >= armedAt) return;
     const now = await appleMusicState();
     if (now !== 'paused' || !stillWanted() || explicitPauseAt >= armedAt) return;
-    let resumed = false;
-    try { resumed = (await music.command('resume', 'any', ''))?.ok === true; } catch {}
-    try { musicGuardReporter?.({ where, resumed }); } catch {}
+    try { musicGuardReporter?.({ where, resumed: false }); } catch {}
   }, 1000);
 }
 
