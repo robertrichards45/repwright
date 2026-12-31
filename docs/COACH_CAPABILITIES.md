@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-78 application functions: 73 supported, 3 partial, 0 missing, 2 excluded on purpose.
+81 application functions: 77 supported, 2 partial, 0 missing, 2 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -60,9 +60,12 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Body | Log, correct or remove any body measurement on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves) | yes | yes | yes | yes | tool:body | confirm | supported |
 | Body | Log weight, waist or body fat | — | yes | yes | yes | tool:body | confirm | supported |
 | Program | Plan around a trip: hotel versions of planned workouts, a pause, or keep the plan | yes | yes | yes | — | tool:schedule | confirm | supported |
-| Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change+tool:schedule | routine | partial (adjusts today; no stored readiness log) |
+| Recovery | Daily recovery check-in (fatigue, soreness, stress, sleep, pain), readiness status, and easier-today adjustments | yes | yes | yes | yes | tool:body+tool:schedule | routine | supported |
 | Profile | Goals, experience, equipment, days and minutes | yes | — | — | — | context | routine | supported |
 | Profile | Change goals, goal weight, experience, equipment, movement limits or exercises to avoid | yes | yes | yes | yes | tool:profile | confirm | supported |
+| Equipment | Per-exercise machine setup and weight jumps (seat, grip, attachment, note, smallest weight increment) | yes | yes | yes | yes | tool:profile | confirm | supported |
+| Workout | Pinned per-exercise notes shown before the first set | yes | yes | yes | — | tool:profile | routine | supported |
+| Workout | Custom display names for any exercise | yes | yes | yes | yes | tool:profile | confirm | supported |
 | Preferences | Coach memory notes | yes | — | — | — | read:memory | routine | supported |
 | Preferences | Remember or forget a preference | yes | yes | yes | — | tool:memory | confirm | supported |
 | Preferences | Remember something for a limited time (it stops applying after the date) | yes | yes | yes | — | tool:memory | confirm | supported |
@@ -88,5 +91,4 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 ## Gaps to close
 
 - **Daily calorie and macro targets** (partial): Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)
-- **Sleep, soreness and readiness adjustments for today** (partial): adjusts today; no stored readiness log
 - **Record a fitness test attempt** (partial): protocol confirmation stays on the Fitness test screen

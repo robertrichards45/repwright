@@ -26139,7 +26139,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       firstName: "firstName", age: "age", heightIn: "heightIn", weightLb: "weightLb", bodyFatPct: "bodyFatPct",
       activity: "activity", trainingSex: "trainingSex", otherGoals: "otherGoals", outcome: "outcome", prefer: "prefer",
       limitNotes: "limitNotes", foodPreferences: "foodPreferences", fitnessTest: "fitnessTest",
-      exerciseNote: "exerciseNote", favoriteExercise: "favoriteExercise", customExercise: "customExercise", exerciseName: "exerciseName",
+      exerciseNote: "exerciseNote", favoriteExercise: "favoriteExercise", customExercise: "customExercise", exerciseName: "exerciseName", exerciseSetup: "exerciseSetup",
     };
     const sentParts = Object.keys(PROFILE_PARTS).filter(k => c[k] != null && c[k] !== "" && !(Array.isArray(c[k]) && !c[k].length));
     const onlyThis = (done, result) => {
@@ -26213,9 +26213,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     }
     if (c.exerciseNote) {
       const en = c.exerciseNote;
-      const lib = typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []);
-      const ex = RWCoachActions?.matchExercise?.(en.exercise, lib, []) || lib.find(x => String(x?.n || "").toLowerCase() === en.exercise.toLowerCase());
-      if (!ex?.id) return { ok: false, saved: false, text: `Couldn't find exercise "${en.exercise}".` };
+      const lib = typeof coachSwapLibrary === "function" ? coachSwapLibrary() : (typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []));
+      const ex = RWCoachActions?.matchReplacement?.(en.exercise, lib, []) || RWCoachActions?.matchExercise?.(en.exercise, lib, []) || lib.find(x => !x?.reference && String(x?.n || "").toLowerCase() === en.exercise.toLowerCase());
+      if (!ex?.id || ex.reference) return { ok: false, saved: false, text: `Couldn't find exercise "${en.exercise}".` };
       S.notes = S.notes && typeof S.notes === "object" ? S.notes : {};
       const curList = Array.isArray(S.notes[ex.id]) ? [...S.notes[ex.id]] : (S.notes[ex.id] ? [String(S.notes[ex.id])] : []);
       if (en.action === "list") {
@@ -26224,7 +26224,8 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const prevNotes = JSON.parse(JSON.stringify(S.notes));
       let nextList;
       if (en.action === "add") {
-        nextList = [...curList, { text: en.text, at: Date.now() }];
+        const noteId = typeof uid === "function" ? uid() : `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        nextList = [{ id: noteId, text: en.text, pinned: true, at: Date.now(), src: "coach" }, ...curList];
       } else {
         const idx = en.index != null ? en.index - 1 : curList.length - 1;
         if (idx < 0 || idx >= curList.length) return { ok: false, saved: false, text: `No note at index ${idx + 1} for ${ex.n}.` };
@@ -26238,7 +26239,111 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
         return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify exercise note update in storage." };
       }
       render();
+      if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
       return onlyThis("exerciseNote", { ok: true, saved: true, verified: true, text: en.action === "add" ? `Pinned note on ${ex.n}: "${en.text}".` : `Deleted note on ${ex.n}.` });
+    }
+    if (c.exerciseSetup) {
+      const es = c.exerciseSetup;
+      const lib = typeof coachSwapLibrary === "function" ? coachSwapLibrary() : (typeof coachKnownExercises === "function" ? coachKnownExercises() : (typeof EX !== "undefined" ? EX : []));
+      const ex = RWCoachActions?.matchReplacement?.(es.exercise, lib, []) || RWCoachActions?.matchExercise?.(es.exercise, lib, []) || lib.find(x => !x?.reference && String(x?.n || "").toLowerCase() === es.exercise.toLowerCase());
+      if (!ex?.id || ex.reference) return onlyThis("exerciseSetup", { ok: false, saved: false, text: `Couldn't find exercise "${es.exercise}". Nothing changed.` });
+      const normSetup = x => {
+        if (!x || typeof x !== "object") return null;
+        const o = { seat: x.seat || "", grip: x.grip || "", attachment: x.attachment || "", note: x.note || "" };
+        if (x.step > 0) { o.step = x.step; o.stepUnit = x.stepUnit || "lb"; }
+        return Object.values(o).some(Boolean) ? o : null;
+      };
+      const fmtSetup = x => x ? [x.seat && `Seat/position ${x.seat}`, x.grip && `Grip ${x.grip}`, x.attachment && `Attachment ${x.attachment}`, x.note, x.step > 0 && `Jumps of ${x.step} ${x.stepUnit || "lb"}`].filter(Boolean).join(" · ") : "None";
+      const persistedBefore = await RWDB.get("kv", "state").catch(() => null);
+      const cur = normSetup((persistedBefore?.exSetup ?? S?.exSetup)?.[ex.id]);
+      if (es.action === "get") {
+        return onlyThis("exerciseSetup", {
+          ok: true, saved: false, data: cur,
+          text: cur ? `${ex.n} setup: ${fmtSetup(cur)}.` : `No machine setup is saved for ${ex.n}.`,
+        });
+      }
+      let nextSetup = null;
+      if (es.action === "clear") {
+        if (!cur) return onlyThis("exerciseSetup", { ok: true, saved: false, text: `${ex.n} doesn't have a saved machine setup. Nothing changed.` });
+      } else {
+        const unit = es.stepUnit || cur?.stepUnit || (S?.settings?.units === "kg" ? "kg" : "lb");
+        const maxStep = unit === "kg" ? 25 : 50;
+        if (es.step != null && es.step > maxStep) {
+          return onlyThis("exerciseSetup", { ok: false, saved: false, text: `Smallest weight jump for ${ex.n} must be ${maxStep} ${unit} or less. Nothing changed.` });
+        }
+        const merged = {
+          seat: es.seat !== undefined ? es.seat : (cur?.seat || ""),
+          grip: es.grip !== undefined ? es.grip : (cur?.grip || ""),
+          attachment: es.attachment !== undefined ? es.attachment : (cur?.attachment || ""),
+          note: es.note !== undefined ? es.note : (cur?.note || ""),
+        };
+        if (es.step !== undefined) {
+          if (es.step > 0) { merged.step = es.step; merged.stepUnit = unit; }
+        } else if (cur?.step > 0) {
+          merged.step = cur.step;
+          merged.stepUnit = cur.stepUnit || unit;
+        }
+        nextSetup = normSetup(merged);
+        if (JSON.stringify(cur) === JSON.stringify(nextSetup)) {
+          return onlyThis("exerciseSetup", { ok: true, saved: false, text: `${ex.n} setup is already ${fmtSetup(cur)}. Nothing changed.` });
+        }
+      }
+      const expectedJson = JSON.stringify(cur);
+      const title = nextSetup ? `Save machine setup for ${ex.n}` : `Clear machine setup for ${ex.n}`;
+      await offerCoachChange(null, {
+        title,
+        scopeLabel: "Exercise setup",
+        rows: [{ label: ex.n, before: fmtSetup(cur), after: fmtSetup(nextSetup) }],
+        reason: "Shown above this exercise during workouts and used to size suggested weight increases.",
+      }, async () => {
+        const beforeAll = S.exSetup ? JSON.parse(JSON.stringify(S.exSetup)) : {};
+        if (typeof RWDB.compareAndPutExerciseSetup === "function") {
+          let putRes;
+          try { putRes = await RWDB.compareAndPutExerciseSetup(ex.id, expectedJson, nextSetup, S); } catch {
+            return { ok: false, message: `Couldn't save machine setup for ${ex.n} on this device. Nothing changed.` };
+          }
+          if (!putRes?.saved) {
+            if (putRes?.reason === "stale") {
+              return { ok: false, message: `Machine setup for ${ex.n} changed since this review was prepared. Ask again to update it.` };
+            }
+            return { ok: false, message: `Couldn't save machine setup for ${ex.n} on this device. Nothing changed.` };
+          }
+          const stored = await RWDB.get("kv", "state").catch(() => null);
+          const storedItem = normSetup(stored?.exSetup?.[ex.id]);
+          if (!stored || JSON.stringify(storedItem) !== JSON.stringify(nextSetup)) {
+            return { ok: false, reason: "unverified", message: `Couldn't verify machine setup for ${ex.n} in storage. Check Train before relying on it.` };
+          }
+          S.exSetup = JSON.parse(JSON.stringify(stored.exSetup || putRes.exSetup || {}));
+        } else {
+          const latest = await RWDB.get("kv", "state").catch(() => null);
+          const latestAll = latest?.exSetup ? JSON.parse(JSON.stringify(latest.exSetup)) : beforeAll;
+          if (JSON.stringify(normSetup(latestAll[ex.id])) !== expectedJson || JSON.stringify(normSetup(beforeAll[ex.id])) !== expectedJson) {
+            return { ok: false, message: `Machine setup for ${ex.n} changed since this review was prepared. Ask again to update it.` };
+          }
+          const nextAll = { ...latestAll };
+          if (nextSetup) nextAll[ex.id] = nextSetup; else delete nextAll[ex.id];
+          S.exSetup = nextAll;
+          try { await saveState(true); } catch {
+            S.exSetup = beforeAll;
+            return { ok: false, message: `Couldn't save machine setup for ${ex.n} on this device. Nothing changed.` };
+          }
+          const stored = await RWDB.get("kv", "state").catch(() => null);
+          const storedItem = normSetup(stored?.exSetup?.[ex.id]);
+          if (!stored || JSON.stringify(storedItem) !== JSON.stringify(nextSetup)) {
+            S.exSetup = beforeAll;
+            return { ok: false, reason: "unverified", message: `Couldn't verify machine setup for ${ex.n} in storage. Check Train before relying on it.` };
+          }
+          S.exSetup = JSON.parse(JSON.stringify(stored.exSetup || nextAll));
+        }
+        render();
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+        return {
+          ok: true,
+          message: nextSetup ? `Saved ${ex.n} setup: ${fmtSetup(nextSetup)}.` : `Cleared machine setup for ${ex.n}.`,
+          undo: { type: "exerciseSetup", exId: ex.id, exName: ex.n, before: expectedJson, after: JSON.stringify(nextSetup) },
+        };
+      });
+      return onlyThis("exerciseSetup", reviewed(`Prepared ${ex.n} setup update (${fmtSetup(nextSetup)}) for review.`));
     }
     // Their own name for an exercise (Codex P1 on #1327): same checks and save as the exercise page, after a yes.
     if (c.exerciseName) {
@@ -30025,6 +30130,53 @@ const COACH_UNDO = {
     try { await saveState(true); } catch { return {ok:false, message:"The old name couldn’t be saved on this device."}; }
     applyExerciseNames(); render();
     return {ok:true, message:"Put the previous exercise name back."};
+  },
+  async exerciseSetup(u) {
+    const normSetup = x => {
+      if (!x || typeof x !== "object") return null;
+      const o = { seat: x.seat || "", grip: x.grip || "", attachment: x.attachment || "", note: x.note || "" };
+      if (x.step > 0) { o.step = x.step; o.stepUnit = x.stepUnit || "lb"; }
+      return Object.values(o).some(Boolean) ? o : null;
+    };
+    const prev = JSON.parse(u.before);
+    const snap = S.exSetup ? JSON.parse(JSON.stringify(S.exSetup)) : {};
+    if (typeof RWDB.compareAndPutExerciseSetup === "function") {
+      let putRes;
+      try { putRes = await RWDB.compareAndPutExerciseSetup(u.exId, u.after, prev, S); } catch {
+        return {ok:false, message:"Couldn’t write the Undo on this device. Check Machine setup."};
+      }
+      if (!putRes?.saved) {
+        if (putRes?.reason === "stale") return {ok:false, message:`Machine setup for ${u.exName || "that exercise"} changed after that. Edit it in Machine setup.`};
+        return {ok:false, message:"Couldn’t write the Undo on this device. Check Machine setup."};
+      }
+      const stored = await RWDB.get("kv", "state").catch(() => null);
+      if (!stored || JSON.stringify(normSetup((stored.exSetup || {})[u.exId])) !== u.before) {
+        return {ok:false, reason:"unverified", message:"I couldn’t verify the Undo. Check Machine setup before trying again."};
+      }
+      S.exSetup = JSON.parse(JSON.stringify(stored.exSetup || putRes.exSetup || {}));
+    } else {
+      const latest = await RWDB.get("kv", "state").catch(() => null);
+      const latestAll = latest?.exSetup ? JSON.parse(JSON.stringify(latest.exSetup)) : snap;
+      if (JSON.stringify(normSetup(latestAll[u.exId])) !== u.after || JSON.stringify(normSetup(snap[u.exId])) !== u.after) {
+        return {ok:false, message:`Machine setup for ${u.exName || "that exercise"} changed after that. Edit it in Machine setup.`};
+      }
+      const nextAll = { ...latestAll };
+      if (prev) nextAll[u.exId] = prev; else delete nextAll[u.exId];
+      S.exSetup = nextAll;
+      try { await saveState(true); } catch {
+        S.exSetup = snap;
+        return {ok:false, message:"Couldn’t write the Undo on this device. Check Machine setup."};
+      }
+      const stored = await RWDB.get("kv", "state").catch(() => null);
+      if (!stored || JSON.stringify(normSetup((stored.exSetup || {})[u.exId])) !== u.before) {
+        S.exSetup = snap;
+        return {ok:false, reason:"unverified", message:"I couldn’t verify the Undo. Check Machine setup before trying again."};
+      }
+      S.exSetup = JSON.parse(JSON.stringify(stored.exSetup || nextAll));
+    }
+    render();
+    if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+    return {ok:true, message:prev ? `Previous machine setup for ${u.exName || "that exercise"} is back.` : `Cleared the machine setup for ${u.exName || "that exercise"}.`};
   },
   async mealReminders(u) {
     if (JSON.stringify(cleanMealReminders(S.mealReminders)) !== JSON.stringify(u.after)) return {ok:false, message:"Your meal reminders changed since then, so I left them as they are."};
@@ -39521,7 +39673,7 @@ const stepFor = (id, unit, state) => { const x = setupOf(id,state); if (!(x?.ste
 const notesFor = id => ((S.notes || {})[id] || []);
 function notesSheet(id) {
   const x = exOf(id); const ns = notesFor(id);
-  sheet(`<h3>Notes · ${esc(x.n)}</h3><p class="small mute">Pinned notes show above this exercise before your first set.</p><div class="list">${ns.map(n => `<div class="li"><span class="grow"><b>${esc(n.text)}</b><span class="small mute">${n.src === "camera" ? "From camera coach · " : ""}${esc(fmtDate(n.at))}${n.pinned ? " · pinned" : ""}</span></span><button class="btn sm" data-act="notePin" data-ex="${esc(id)}" data-id="${n.id}">${n.pinned ? "Unpin" : "Pin"}</button><button class="btn sm ghost" data-act="noteDel" data-ex="${esc(id)}" data-id="${n.id}" aria-label="Dismiss note">✕</button></div>`).join("") || `<div class="empty">No notes yet.</div>`}</div>
+  sheet(`<h3>Notes · ${esc(x.n)}</h3><p class="small mute">Pinned notes show above this exercise before your first set.</p><div class="list">${ns.map((n, i) => `<div class="li"><span class="grow"><b>${esc(n.text)}</b><span class="small mute">${n.src === "camera" ? "From camera coach · " : n.src === "coach" ? "From Coach · " : ""}${esc(fmtDate(n.at))}${n.pinned ? " · pinned" : ""}</span></span><button class="btn sm" data-act="notePin" data-ex="${esc(id)}" data-id="${esc(n.id || "")}" data-idx="${i}">${n.pinned ? "Unpin" : "Pin"}</button><button class="btn sm ghost" data-act="noteDel" data-ex="${esc(id)}" data-id="${esc(n.id || "")}" data-idx="${i}" aria-label="Dismiss note">✕</button></div>`).join("") || `<div class="empty">No notes yet.</div>`}</div>
   <div class="row" style="flex-wrap:nowrap;margin-top:10px"><input type="text" id="noteIn" placeholder="e.g. seat position 4, neutral-grip handle"><button class="btn pri" data-act="noteAdd" data-ex="${esc(id)}">Add</button></div>`);
 }
 async function addNote(id, text, src = "manual") { S.notes = S.notes || {}; (S.notes[id] = S.notes[id] || []).unshift({id:uid(), text, pinned:true, at:Date.now(), src}); await saveState(); }
@@ -39645,8 +39797,8 @@ document.addEventListener("click", async e => {
     case "propEdit": acceptProposal(true); break;
     case "notes": closeSheet(); notesSheet(b.dataset.ex); break;
     case "noteAdd": { const t = $("#noteIn").value.trim(); if (!t) break; await addNote(b.dataset.ex, t); notesSheet(b.dataset.ex); render(); break; }
-    case "notePin": { const n = notesFor(b.dataset.ex).find(x => x.id === b.dataset.id); n.pinned = !n.pinned; await saveState(); notesSheet(b.dataset.ex); render(); break; }
-    case "noteDel": { S.notes[b.dataset.ex] = notesFor(b.dataset.ex).filter(x => x.id !== b.dataset.id); await saveState(); notesSheet(b.dataset.ex); render(); break; }
+    case "notePin": { const ns = notesFor(b.dataset.ex); const n = (b.dataset.id ? ns.find(x => x.id === b.dataset.id) : null) || ns[Number(b.dataset.idx)]; if (!n) break; if (!n.id) n.id = uid(); n.pinned = !n.pinned; await saveState(); notesSheet(b.dataset.ex); render(); break; }
+    case "noteDel": { const ns = notesFor(b.dataset.ex); const idx = Number(b.dataset.idx); S.notes[b.dataset.ex] = b.dataset.id ? ns.filter(x => x.id !== b.dataset.id) : ns.filter((_, i) => i !== idx); await saveState(); notesSheet(b.dataset.ex); render(); break; }
     case "missedStart": {
       const asked={programId:b.dataset.program,key:b.dataset.key,date:b.dataset.date,wk:Number(b.dataset.wk),dow:Number(b.dataset.dow)};
       if (!currentMissedPick(asked)) { toast("That missed workout changed. Check Today before starting.");break; }

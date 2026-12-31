@@ -75,10 +75,13 @@
     C("body.edit", "Body", "Log, correct or remove any body measurement on any day (weight, body fat, waist, chest, arms, neck, hips, thighs, calves)", {read:true, write:true, verify:true, undo:true, via:"tool:body", risk:"confirm", example:"my waist last Monday was 34 inches, not 36"}),
     C("body.log", "Body", "Log weight, waist or body fat", {write:true, verify:true, undo:true, via:"tool:body", risk:"confirm", example:"I weighed 212 pounds today"}),
     C("program.travel", "Program", "Plan around a trip: hotel versions of planned workouts, a pause, or keep the plan", {read:true, write:true, verify:true, via:"tool:schedule", risk:"confirm", example:"I'm at a hotel for 3 days"}),
-    C("recovery.checkin", "Recovery", "Sleep, soreness and readiness adjustments for today", {read:true, write:true, verify:true, undo:true, via:"change+tool:schedule", status:"partial", example:"I barely slept, go easy today", note:"adjusts today; no stored readiness log"}),
+    C("recovery.checkin", "Recovery", "Daily recovery check-in (fatigue, soreness, stress, sleep, pain), readiness status, and easier-today adjustments", {read:true, write:true, verify:true, undo:true, via:"tool:body+tool:schedule", example:"log fatigue 4, soreness 3, sleep 6 hours"}),
     // Profile, memory, preferences
     C("profile.view", "Profile", "Goals, experience, equipment, days and minutes", {read:true, via:"context"}),
     C("profile.edit", "Profile", "Change goals, goal weight, experience, equipment, movement limits or exercises to avoid", {read:true, write:true, verify:true, undo:true, via:"tool:profile", risk:"confirm", example:"my main goal is fat loss now"}),
+    C("exercise.setup", "Equipment", "Per-exercise machine setup and weight jumps (seat, grip, attachment, note, smallest weight increment)", {read:true, write:true, verify:true, undo:true, via:"tool:profile", risk:"confirm", example:"set my leg press to seat 4 with 10 lb weight jumps"}),
+    C("exercise.notes", "Workout", "Pinned per-exercise notes shown before the first set", {read:true, write:true, verify:true, via:"tool:profile", example:"pin a note on bench press: retract scapulae"}),
+    C("exercise.names", "Workout", "Custom display names for any exercise", {read:true, write:true, verify:true, undo:true, via:"tool:profile", risk:"confirm", example:"call cable face pulls rear delt pulls"}),
     C("memory.view", "Preferences", "Coach memory notes", {read:true, via:"read:memory"}),
     C("memory.edit", "Preferences", "Remember or forget a preference", {read:true, write:true, verify:true, via:"tool:memory", risk:"confirm", example:"remember that I hate lunges"}),
     C("memory.temporary", "Preferences", "Remember something for a limited time (it stops applying after the date)", {read:true, write:true, verify:true, via:"tool:memory", risk:"confirm", example:"remember that I'm traveling until the 28th"}),
@@ -122,15 +125,15 @@
     const manual = LIST.filter(c => c.status === "excluded" || c.via === "ui").map(c => c.label.toLowerCase());
     return `App tools: call beyondrep_* or emit \`\`\`beyondrep-tools\`\`\` JSON (never disabled "command").
 Reads (app returns data): ${Object.keys(READ_TOOLS).join(", ")}; nutrition {grocery:true} or {date}; restaurant {chain,query}; athlete_history for full strategy; help for app usage.
-Analysis: {"tool":"coach_analyze","mode":"performance_review|adapt_session|plan_cardio|nutrition_review|program_review|weekly_plan|weekly_review|decision_history"}.
+Analysis: {"tool":"coach_analyze","mode":"performance_review|running_coaching|consistency_review|adapt_session|plan_cardio|nutrition_review|program_review|weekly_plan|weekly_review|decision_history"}.
 Actions (verified, never claim saved yourself):
-- nutrition: log_entry, set_targets, meal/diary/fasting; food_edit to fix entries.
-- navigate: photos (Progress Photos), workouts (saved workouts), train (Active workout / Rest timer), fuel (Water), settings (Settings → Reminders, Settings → Units). No camera/permission/private image reads.
-- settings: {"tool":"settings","changes":[{"key":"units","value":"kg"}]}; coachAutoApply false stops auto-apply.
-- body: {"tool":"body","action":"log|edit|delete|status","metric":"weight|waist|...","value":200,"unit":"lb"}.
-- schedule/plan_edit/plan_create/workout_edit/history_edit: days, travel, easier_today, missed, plans, today's workout, or History.
+- nutrition: log_entry, set_targets, meal/diary/fasting/eat_reminders; food_edit to fix entries.
+- navigate: photos (Progress Photos), workouts (saved workouts), train (Active workout / Rest timer), fuel (Water), settings (Settings → Reminders, Settings → Units), plan, history, body, event, progress, learn. No camera/permission/private image reads.
+- settings: {"tool":"settings","changes":[{"key":"units","value":"kg"}]}; supports tabs, theme, voice, units; coachAutoApply false stops auto-apply.
+- body: {"tool":"body","action":"log|edit|delete|status|recovery_status|recovery_checkin","metric":"weight|waist|...","value":200,"unit":"lb"}.
+- schedule/plan_edit/plan_create/workout_edit/history_edit: days, travel, easier_today, missed, pause_program/resume_program, plans, today's workout, or History.
 Workout structures: plan_create/plan_edit support group (supersets/circuits), setList (ramps/pyramids/drop/AMRAP), tempo, and cardio intervals.
-- set/timer/workout/music/memory ({"tool":"memory","action":"remember","text":"..."})/profile/hydration/reminders/gym/autonomy/batch (up to 8 in order).
+- set/timer/workout (incl. list_library/start_library)/music/memory ({"tool":"memory","action":"remember","text":"..."})/profile (incl. exerciseSetup, exerciseNote, exerciseName, eventGoal, workoutTarget)/hydration/reminders/gym/autonomy/batch (up to 8 in order).
 Multi-part requests: emit each call in order. On failure, fix and retry before denying. Questions get answers, not mutations. Manual only: ${manual.join("; ")}.`;
   }
   const gaps = () => LIST.filter(c => c.status === "missing" || c.status === "partial");

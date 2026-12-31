@@ -803,6 +803,22 @@
             required: ["exercise", "name"],
             additionalProperties: false,
           },
+          exerciseSetup: {
+            type: "object",
+            description: "Read, save, or clear per-exercise machine setup and smallest weight jump (seat/position, grip, attachment, note, step, stepUnit).",
+            properties: {
+              action: { type: "string", enum: ["get", "set", "clear"] },
+              exercise: { type: "string" },
+              seat: { type: "string", maxLength: 40 },
+              grip: { type: "string", maxLength: 40 },
+              attachment: { type: "string", maxLength: 40 },
+              note: { type: "string", maxLength: 80 },
+              step: { type: "number" },
+              stepUnit: { type: "string", enum: ["lb", "kg"] },
+            },
+            required: ["action", "exercise"],
+            additionalProperties: false,
+          },
           favoriteExercise: {
             type: "object",
             description: "Favorite or unfavorite an exercise.",
@@ -2016,7 +2032,7 @@
         }
       }
       const firstName = given("firstName") ? cleanStr(args.firstName, 40) : undefined;
-      let age, heightIn, weightLb, bodyFatPct, activity, trainingSex, otherGoals, outcome, prefer, limitNotes, foodPreferences, fitnessTest, exerciseNote, favoriteExercise, customExercise, exerciseName;
+      let age, heightIn, weightLb, bodyFatPct, activity, trainingSex, otherGoals, outcome, prefer, limitNotes, foodPreferences, fitnessTest, exerciseNote, favoriteExercise, customExercise, exerciseName, exerciseSetup;
       if (given("age")) {
         const a = Math.round(Number(args.age));
         if (!Number.isFinite(a) || a < 13 || a > 110) return { ok: false, error: "age must be 13 to 110." };
@@ -2108,6 +2124,45 @@
         if (nm.length > 60) return { ok: false, error: "exerciseName.name must be 60 characters or fewer." };
         exerciseName = { exercise: exN, name: nm };
       }
+      if (args.exerciseSetup != null) {
+        if (typeof args.exerciseSetup !== "object" || Array.isArray(args.exerciseSetup)) return { ok: false, error: "exerciseSetup must be an object." };
+        const esAct = String(args.exerciseSetup.action || "").trim().toLowerCase();
+        const esEx = cleanStr(args.exerciseSetup.exercise, 80);
+        if (!["get", "set", "clear"].includes(esAct) || !esEx) return { ok: false, error: "exerciseSetup requires action (get/set/clear) and exercise." };
+        const cleanSetupText = (v, max) => String(v ?? "").replace(/[\u0000-\u001f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+        const es = { action: esAct, exercise: esEx };
+        if (esAct === "set") {
+          let hasField = false;
+          for (const [k, max] of [["seat", 40], ["grip", 40], ["attachment", 40], ["note", 80]]) {
+            if (args.exerciseSetup[k] !== undefined) {
+              es[k] = cleanSetupText(args.exerciseSetup[k], max);
+              hasField = true;
+            }
+          }
+          if (args.exerciseSetup.stepUnit !== undefined) {
+            const su = String(args.exerciseSetup.stepUnit || "").trim().toLowerCase();
+            if (!["lb", "kg"].includes(su)) return { ok: false, error: "exerciseSetup.stepUnit must be lb or kg." };
+            es.stepUnit = su;
+          }
+          if (args.exerciseSetup.step !== undefined) {
+            if (typeof args.exerciseSetup.step === "boolean") return { ok: false, error: "exerciseSetup.step must be a number." };
+            if (args.exerciseSetup.step === null || (typeof args.exerciseSetup.step === "string" && args.exerciseSetup.step.trim() === "") || Number(args.exerciseSetup.step) === 0) {
+              es.step = 0;
+              hasField = true;
+            } else {
+              const st = Number(args.exerciseSetup.step);
+              const maxStep = es.stepUnit === "kg" ? 25 : 50;
+              if (!Number.isFinite(st) || st < 0 || st > maxStep) return { ok: false, error: `exerciseSetup.step must be between 0 and ${maxStep} ${es.stepUnit || "lb"}.` };
+              const rounded = Math.round(st * 100) / 100;
+              if (rounded <= 0) return { ok: false, error: "exerciseSetup.step must be 0 (to clear) or at least 0.01." };
+              es.step = rounded;
+              hasField = true;
+            }
+          }
+          if (!hasField) return { ok: false, error: "exerciseSetup set requires at least one of seat, grip, attachment, note, or step." };
+        }
+        exerciseSetup = es;
+      }
       if (args.customExercise != null) {
         if (typeof args.customExercise !== "object" || Array.isArray(args.customExercise)) return { ok: false, error: "customExercise must be an object." };
         const ceAct = String(args.customExercise.action || "").trim().toLowerCase();
@@ -2125,12 +2180,12 @@
       const hasExtraProfile = Boolean(
         firstName || age !== undefined || heightIn !== undefined || weightLb !== undefined || bodyFatPct !== undefined ||
         activity || trainingSex || otherGoals || outcome !== undefined || prefer !== undefined || limitNotes !== undefined ||
-        foodPreferences || fitnessTest || exerciseNote || favoriteExercise || customExercise || exerciseName
+        foodPreferences || fitnessTest || exerciseNote || favoriteExercise || customExercise || exerciseName || exerciseSetup
       );
       if (!goal && !avoidAdd && !avoidRemove && daysPerWeek === undefined && sessionMin === undefined && !units && goalWeightLb === undefined && !experience && !equipment?.length && !limitations?.length && !eventGoal && !clearEventGoal && !workoutTarget && !hasExtraProfile) {
         return { ok: false, error: "Provide at least one profile field to update." };
       }
-      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}), ...(eventGoal ? { eventGoal } : {}), ...(clearEventGoal ? { clearEventGoal } : {}), ...(workoutTarget ? { workoutTarget } : {}), ...(firstName ? { firstName } : {}), ...(age !== undefined ? { age } : {}), ...(heightIn !== undefined ? { heightIn } : {}), ...(weightLb !== undefined ? { weightLb } : {}), ...(bodyFatPct !== undefined ? { bodyFatPct } : {}), ...(activity ? { activity } : {}), ...(trainingSex ? { trainingSex } : {}), ...(otherGoals ? { otherGoals } : {}), ...(outcome !== undefined ? { outcome } : {}), ...(prefer !== undefined ? { prefer } : {}), ...(limitNotes !== undefined ? { limitNotes } : {}), ...(foodPreferences ? { foodPreferences } : {}), ...(fitnessTest ? { fitnessTest } : {}), ...(exerciseNote ? { exerciseNote } : {}), ...(favoriteExercise ? { favoriteExercise } : {}), ...(customExercise ? { customExercise } : {}), ...(exerciseName ? { exerciseName } : {}) } };
+      return { ok: true, tool: "profile", call: { tool: "profile", goal, avoidAdd, avoidRemove, ...(daysPerWeek !== undefined ? { daysPerWeek } : {}), ...(sessionMin !== undefined ? { sessionMin } : {}), ...(units ? { units } : {}), ...(goalWeightLb !== undefined ? { goalWeightLb } : {}), ...(experience ? { experience } : {}), ...(equipment?.length ? { equipment } : {}), ...(limitations?.length ? { limitations } : {}), ...(eventGoal ? { eventGoal } : {}), ...(clearEventGoal ? { clearEventGoal } : {}), ...(workoutTarget ? { workoutTarget } : {}), ...(firstName ? { firstName } : {}), ...(age !== undefined ? { age } : {}), ...(heightIn !== undefined ? { heightIn } : {}), ...(weightLb !== undefined ? { weightLb } : {}), ...(bodyFatPct !== undefined ? { bodyFatPct } : {}), ...(activity ? { activity } : {}), ...(trainingSex ? { trainingSex } : {}), ...(otherGoals ? { otherGoals } : {}), ...(outcome !== undefined ? { outcome } : {}), ...(prefer !== undefined ? { prefer } : {}), ...(limitNotes !== undefined ? { limitNotes } : {}), ...(foodPreferences ? { foodPreferences } : {}), ...(fitnessTest ? { fitnessTest } : {}), ...(exerciseNote ? { exerciseNote } : {}), ...(favoriteExercise ? { favoriteExercise } : {}), ...(customExercise ? { customExercise } : {}), ...(exerciseName ? { exerciseName } : {}), ...(exerciseSetup ? { exerciseSetup } : {}) } };
     }
 
     if (shortName === "owner_dev") {
