@@ -79,9 +79,12 @@ const VOICE_UNIFIED_TOOLS = (() => {
   const tools = JSON.parse(JSON.stringify(UNIFIED_REALTIME_TOOLS.filter(t => t.name !== "beyondrep_review"))), get = name => tools.find(t => t.name === name)?.parameters?.properties;
   // By voice, agreement is their exact words in "agreed" (VOICE_CONTROL), so the typed-only "consent" choice is left out.
   for (const t of tools) if (t.parameters?.properties?.consent) delete t.parameters.properties.consent;
-  // Meal plans by voice: the new choices are named by their values (the full notes are in the typed tool).
+  // Meal plans and meal reminders by voice: the new choices are named by their values (the full notes are in the typed tool).
   const food = get("beyondrep_nutrition");
-  if (food) for (const key of ["planType", "pace", "carbCycling"]) if (food[key]) delete food[key].description;
+  if (food) for (const key of ["planType", "pace", "carbCycling", "remindersOn", "reminderTimes"]) if (food[key]) delete food[key].description;
+  // Profile fields whose name and choices already say it all go without a note, so a long history still fits.
+  const person = get("beyondrep_profile");
+  if (person) for (const key of ["goal", "otherGoals", "experience", "units", "goalWeightUnit", "firstName", "clearEventGoal"]) if (person[key]) delete person[key].description;
   const create = get("beyondrep_plan_create");
   if (create?.days?.items?.properties?.items) create.days.items.properties.items = {type:"array", maxItems:16, items:{type:"object"}, description:"Exercises with the same fields as beyondrep_plan_edit items (exercise, kind, sets, reps, minutes, rest, load, weight, unit, note, group, tempo, setList, newExercise)."};
   if (create?.phases?.items) create.phases.items = {type:"object", description:"{name, weeks, days}"};

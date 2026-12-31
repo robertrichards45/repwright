@@ -107,7 +107,7 @@ async def actual_rir(browser):
         assert await snapshot()==before and not posts
     await seed("guided")
     await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -188,7 +188,7 @@ async def actual_rir(browser):
 
     await seed("pair-guided")
     await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()

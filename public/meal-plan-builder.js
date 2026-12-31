@@ -265,9 +265,36 @@
       for (const [k, d] of Object.entries(targetsOrCycle.types)) if (targetsOrCycle.byDow.includes(k)) out[k] = buildDay(d, {...opts, seed:seed + k.length * 7919, used});
       return {byType:out};
     }
-    const days = Math.max(1, Math.min(7, Number(opts.days) || 1));
+    const days = Math.max(1, Math.min(14, Math.trunc(Number(opts.days) || 1)));
     return {days:Array.from({length:days}, (_, i) => buildDay(targetsOrCycle, {...opts, seed:seed + i * 7919, used:i % 3 ? used : (used.clear(), used)}))};
   }
-  const api = {PLAN_TYPES, RATES, FLOOR, targetsFor, maintenance, carbCycle, dayTargets, buildDay, buildPlan, CATALOG, missingFor};
+  function schedulePortions(plan, {days, startDow, cycle, targets}={}) {
+    if (!Number.isInteger(days) || days < 1 || days > 14) return null;
+    if (plan?.byType && cycle?.byDow?.length===7 && Number.isInteger(startDow) && startDow>=0 && startDow<=6) {
+      const ordered=Array.from({length:days},(_,i)=>{
+        const kind=cycle.byDow[(startDow+i)%7], day=plan.byType[kind];
+        return day && {...day, kind, target:cycle.types[kind]};
+      });
+      return ordered.every(Boolean)?ordered:null;
+    }
+    return plan?.days?.length===days?plan.days.map(day=>({...day,target:targets})):null;
+  }
+  const portionEligible = (name,unit,{diet="any",exclusions=[],avoid=[]}={},table) => {
+    const food=CATALOG.find(c=>c[0]===name), entry=table?.(name);
+    if(!food||!entry||entry.base!==unit||!DIET_OK[diet]?.includes(food[3]))return false;
+    const banned=new Set(exclusions), words=avoid.map(a=>String(a).toLowerCase()).filter(Boolean);
+    return !food[4].some(a=>banned.has(a))&&!words.some(w=>name.toLowerCase().includes(w));
+  };
+  // Persist only a complete, bounded plan, using the exact foods and quantities from its preview.
+  function validPortionDays(days, dayCount, mealCount, table, preferences) {
+    const macro = t => t && ["cal","protein","carbs","fat"].every(k=>Number.isFinite(t[k])&&t[k]>=0&&t[k]<=20000);
+    return Array.isArray(days)&&days.length===dayCount&&days.every(d=>
+      macro(d?.totals)&&macro(d?.target)&&(!d.kind||["high","medium","low"].includes(d.kind))&&
+      Array.isArray(d.meals)&&d.meals.length===mealCount&&d.meals.every(m=>
+        ["b","m","s"].includes(m?.slot)&&macro(m.totals)&&Array.isArray(m.items)&&m.items.length>0&&m.items.length<=60&&
+        m.items.every(i=>typeof i?.name==="string"&&typeof i.unit==="string"&&Number.isFinite(i.amount)&&i.amount>0&&i.amount<=100&&
+          portionEligible(i.name,i.unit,preferences,table))));
+  }
+  const api = {PLAN_TYPES, RATES, FLOOR, targetsFor, maintenance, carbCycle, dayTargets, buildDay, buildPlan, schedulePortions, validPortionDays, CATALOG, missingFor};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWMealPlan = api;
 })(typeof window !== "undefined" ? window : globalThis);

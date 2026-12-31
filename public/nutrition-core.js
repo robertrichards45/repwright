@@ -147,10 +147,29 @@
     {key:"vitaminC", label:"Vitamin C", unit:"mg", dp:1, max:10000, field:"vitamin_c_mg"},
     {key:"vitaminD", label:"Vitamin D", unit:"mcg", dp:1, max:2500, field:"vitamin_d_mcg"}];
   const DEFAULT_NUTRIENTS = ["fiber", "sugar", "sodium"], NUTRIENT_KEYS = NUTRIENTS.map(n => n.key);
-  const nutrientOf = k => NUTRIENTS.find(n => n.key === k) || null;
+  // Custom keys carry their own name and unit so entries remain understandable after hiding a nutrient,
+  // copying a food, restoring a backup, or opening the journal on another device.
+  const CUSTOM_MAX = 1000000;
+  function customNutrientOf(k) {
+    const m = typeof k === "string" && /^custom_([a-z0-9]+(?:-[a-z0-9]+)*)_(g|mg|mcg|iu|ml)$/.exec(k);
+    if (!m || m[1].length > 48) return null;
+    const label = m[1].split("-").map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
+    return {key:k,label,unit:m[2]==="iu"?"IU":m[2],dp:3,max:CUSTOM_MAX,custom:true};
+  }
+  function customNutrientKey(label, unit) {
+    const name = String(label || "").trim().toLowerCase().replace(/ +/g," ");
+    unit = String(unit || "").toLowerCase();
+    if (!/^[a-z0-9]+(?:[ -][a-z0-9]+)*$/.test(name) || name.length > 48) return null;
+    const built = NUTRIENTS.find(n => n.label.toLowerCase() === name || n.key.toLowerCase() === name);
+    if (built) return built.unit.toLowerCase() === unit ? built.key : null;
+    if (["calories","cal","protein","carbs","carbohydrates","fat"].includes(name)) return null;
+    const key = "custom_" + name.replace(/ /g,"-") + "_" + unit;
+    return customNutrientOf(key) ? key : null;
+  }
+  const nutrientOf = k => NUTRIENTS.find(n => n.key === k) || customNutrientOf(k);
   const roundNutrient = (k, v) => { const f = 10 ** (nutrientOf(k)?.dp ?? 1); return Math.round(v * f) / f; };
   // The nutrients the person tracks, in list order; the original three until they choose.
-  const trackedNutrients = chosen => Array.isArray(chosen) ? NUTRIENT_KEYS.filter(k => chosen.includes(k)) : DEFAULT_NUTRIENTS.slice();
+  const trackedNutrients = chosen => Array.isArray(chosen) ? [...NUTRIENT_KEYS.filter(k => chosen.includes(k)), ...new Set(chosen.filter(k => customNutrientOf(k)))].slice(0, 60) : DEFAULT_NUTRIENTS.slice();
   const nutrientText = (k, v) => `${roundNutrient(k, v).toLocaleString()} ${nutrientOf(k).unit}`;
   const recordedNutrient = v => typeof v === "number" && Number.isFinite(v) && v >= 0;
   // Day total from the foods that record it, and how many do. A food without it is never counted as zero.
@@ -159,7 +178,7 @@
     return {sum:roundNutrient(k, known.reduce((t, f) => t + f[k], 0)), known:known.length, of:(items || []).length};
   }
   // Every recorded extra on an entry, for copying it.
-  const nutrientsOf = entry => Object.fromEntries(NUTRIENT_KEYS.filter(k => recordedNutrient(entry?.[k])).map(k => [k, entry[k]]));
+  const nutrientsOf = entry => Object.fromEntries([...NUTRIENT_KEYS, ...Object.keys(entry || {}).filter(k => customNutrientOf(k))].filter(k => recordedNutrient(entry?.[k]) && entry[k] <= (nutrientOf(k)?.custom ? CUSTOM_MAX : Infinity)).map(k => [k, entry[k]]));
 
   // Per base unit of the table above, in this order. Source: USDA National Nutrient Database for Standard Reference,
   // Release 28 (public domain). Foods that vary by brand (cereal, bars, shakes, protein powder) are left out: unrecorded, not guessed.
@@ -552,6 +571,59 @@
   }
   const groceryText = groups => groups.map(g => `${g.aisle}\n${g.items.map(i => `- ${i.item}${i.count > 1 ? ` (${i.count} meals)` : ""}`).join("\n")}`).join("\n\n");
 
+  // Shopping totals for the exact portioned plan, not the alternative recipe outline.
+  // Never combine mismatched units or convert cooked quantities to raw purchase weights.
+  function portionGroceryList(days) {
+    const totals = new Map();
+    for (const day of days || []) for (const meal of day.meals || []) {
+      const seen = new Set();
+      for (const row of meal.items || []) {
+        if (typeof row?.name !== "string" || !row.name.trim() || typeof row.unit !== "string" ||
+            !row.unit.trim() || !Number.isFinite(row.amount) || row.amount <= 0) continue;
+        const item = row.name.trim(), unit = row.unit.trim(), key = JSON.stringify([item.toLowerCase(), unit]);
+        const entry = totals.get(key) || {item, unit, amount:0, count:0};
+        entry.amount = Math.round((entry.amount + row.amount) * 100) / 100;
+        if (!seen.has(key)) { entry.count++; seen.add(key); }
+        totals.set(key, entry);
+      }
+    }
+    const groups = new Map(AISLES.map(([aisle]) => [aisle, []]));
+    for (const item of [...totals.values()].sort((a,b)=>a.item.localeCompare(b.item)||a.unit.localeCompare(b.unit))) {
+      groups.get(AISLES.find(([,re])=>re.test(item.item.toLowerCase()))[0]).push(item);
+    }
+    return [...groups].filter(([,items])=>items.length).map(([aisle,items])=>({aisle,items}));
+  }
+  const groceryLine = i => Number.isFinite(i.amount)
+    ? `${i.item} — ${i.amount}${i.unit==="each"?"": " "+i.unit} (${i.count} meal${i.count===1?"":"s"})`
+    : `${i.item} (${i.count} meal${i.count===1?"":"s"})`;
+  const groceryDocument = ({groups,title,days,meals,note}) => [title,`${days} day${days===1?"":"s"} · ${meals} planned meal${meals===1?"":"s"}`,note,
+    ...groups.map(g=>[g.aisle,...g.items.map(i=>`[ ] ${groceryLine(i)}`)].join("\n"))].filter(Boolean).join("\n\n");
+  // A small ASCII-only multipage PDF for printing/sharing on devices without window.print.
+  // Every offset is measured in bytes because the PDF contains only ASCII.
+  function groceryPdf(text) {
+    const ascii = String(text).normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[—–]/g,"-").replace(/·/g," | ").replace(/[^\x20-\x7e\n]/g,"?");
+    const lines = ascii.split("\n").flatMap(line=>{
+      if(!line) return [""];
+      const out=[]; let rest=line;
+      while(rest.length>88){let cut=rest.lastIndexOf(" ",88);if(cut<=0)cut=88;out.push(rest.slice(0,cut));rest=rest.slice(cut).trimStart();}
+      return [...out,rest];
+    });
+    const pages = Array.from({length:Math.max(1,Math.ceil(lines.length/48))},(_,i)=>lines.slice(i*48,(i+1)*48));
+    const objs = ["<< /Type /Catalog /Pages 2 0 R >>",
+      `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_,i)=>`${4+i*2} 0 R`).join(" ")}] >>`,
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+    const pdfString = v => v.replace(/[\\()]/g, c=>"\\"+c);
+    for (const [i,page] of pages.entries()) {
+      const content=`BT /F1 11 Tf 14 TL 42 750 Td ${page.map((line,j)=>`${j?"T* ":""}(${pdfString(line)}) Tj`).join("\n")} ET`;
+      objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5+i*2} 0 R >>`,
+        `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    }
+    let pdf="%PDF-1.4\n", offsets=[0];
+    for (const [i,obj] of objs.entries()){offsets.push(pdf.length);pdf+=`${i+1} 0 obj\n${obj}\nendobj\n`;}
+    const xref=pdf.length;
+    return pdf+`xref\n0 ${offsets.length}\n0000000000 65535 f \n${offsets.slice(1).map(n=>String(n).padStart(10,"0")+" 00000 n ").join("\n")}\ntrailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  }
+
   // Meal ideas around training, built from the typical-values table so every number is computed, not guessed.
   // Each idea lists what it contains, so diets and exclusions from the fitness profile can rule it out.
   const IDEAS = {
@@ -625,6 +697,7 @@
     if (current.some(f => f.name.trim().toLowerCase() === k)) return current.filter(f => f.name.trim().toLowerCase() !== k);
     const fav = {id:String(id), name:entry.name.trim().slice(0, 120)};
     for (const f of FAV_FIELDS) if (typeof entry[f] === "number" && Number.isFinite(entry[f]) && entry[f] >= 0) fav[f] = entry[f];
+    Object.assign(fav, nutrientsOf(entry));
     if (fav.cal == null) return current;
     return cleanFavorites([fav, ...current]);
   }
@@ -783,7 +856,7 @@
       .map(g => ({...g, cal:total(g.rows, "cal"), protein:total(g.rows, "protein")}));
   }
 
-  const api = {NUTRIENTS, DEFAULT_NUTRIENTS, nutrientOf, trackedNutrients, nutrientText, nutrientTotal, nutrientsOf, roundNutrient, mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  const api = {NUTRIENTS, DEFAULT_NUTRIENTS, customNutrientKey, customNutrientOf, nutrientOf, trackedNutrients, nutrientText, nutrientTotal, nutrientsOf, roundNutrient, mealSwaps, prepPlan, MEAL_SLOTS, mealSlots, slotLabel, autoSlot, addMealSlot, renameMealSlot, moveMealSlot, removeMealSlot, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, portionGroceryList, groceryLine, groceryDocument, groceryPdf, mealIdeas, parseMealTimingQuestion, table:T, key};
   // Swap options for one planned meal: the allowed meals closest in calories and protein (the caller passes only
   // meals that already pass the person's diet, allergen and avoid filters). Meals without an estimate are skipped.
   function mealSwaps(current, options, limit = 2) {

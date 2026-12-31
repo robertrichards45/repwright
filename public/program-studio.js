@@ -346,7 +346,11 @@
   const findings="(?:(?:my|the) )?(?:workouts|recent workouts|last (?:few|two|three) workouts|(?:workout |training )?logs|(?:workout|training) history|past sessions|progress|performance|recorded performance|recovery|how (?:i've|i have) been training|how i'm recovering)";
   const adaptVerb="(?:adapt|adjust|update|review|fine[- ]tune|reassess)";
   const adaptTail=`(?: (?:over time|as i improve|(?:based on|using|from) ${findings}))?`;
-  const adaptRequest=new RegExp(`^${adaptVerb} ${planSubject}${adaptTail}$`);
+  // "Review my plan" on its own is a whole-plan review that Coach does (exercises, equipment against their own gym);
+  // review/reassess open Plan studio only when they're about recent training (owner, 2026-12-29).
+  const adaptOnly="(?:adapt|adjust|update|fine[- ]tune)";
+  const adaptTailRequired=`(?: (?:over time|as i improve|(?:based on|using|from) ${findings}))`;
+  const adaptRequest=new RegExp(`^(?:${adaptOnly} ${planSubject}${adaptTail}|(?:review|reassess) ${planSubject}${adaptTailRequired})$`);
   const evidenceRequest=new RegExp(`^(?:use|check|review|look at|take a look at) ${findings} (?:to|and) (?:${adaptVerb} ${planSubject}${adaptTail}|(?:suggest|recommend) (?:changes|updates) (?:for|to) ${planSubject})$`);
   function intent(text){
     if(typeof text!=="string"||text.length>240)return null;

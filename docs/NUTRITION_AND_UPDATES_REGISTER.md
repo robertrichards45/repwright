@@ -288,3 +288,11 @@ don't add up to its calories), add a meat/meatless flag from the menu descriptio
 Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
 Next development: merge the stack (#927 → #929 → #930), deploy, run the device checks. Then restaurant data if the
 owner approves a source (official chain nutrition pages, cached; no paid service).
+
+
+### December 30 · Grocery lists for the whole saved meal plan
+
+- The meal planner supports 14 days. Portion-based plans expand carb-cycling templates over the actual selected days and save those exact rows with the reviewed outline.
+- Nutrition → Meal planning → Grocery list opens the saved plan's shopping lists. Each alternative has its own list with all planned days and meals; measured units are summed without mixing units, and unmeasured recipes show ingredient-use counts (not fabricated quantities).
+- Copy, Share and Print use the same complete document. The web print path isolates the list and the existing native file share bridge supplies a multi-page printable PDF. Checking rows does not change the plan or scroll position. Coach can read the identical saved shopping data without modifying it.
+- Verification includes a 14-day carb-cycling plan, persisted ingredient readback, independent quantity totals, direct saved-list navigation, share and print bridge fixtures and PDF parser. Real iPhone sharing/printing remains unverified.

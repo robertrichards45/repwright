@@ -25,7 +25,7 @@ async def main():
         await p.locator("[data-premium=buildRules]").click()
         await expect(p.get_by_role("heading", name="Review your plan", exact=True)).to_be_focused()
         await p.locator("#rwBuildOutcome").fill("Build a repeatable routine")
-        await expect(sections.get_by_role("button", name="Build preview", exact=True)).to_be_visible()
+        await expect(sections.get_by_role("button", name="Equipment", exact=True)).to_be_visible()
         await expect(p.locator("[data-premium=applyPlan]")).to_have_count(0)
         await p.locator("[data-premium=buildRules]").click()
         await p.locator("[data-premium=applyPlan]").wait_for()
@@ -142,7 +142,7 @@ async def main():
         await expect(p.locator("#rwBarcode_cal")).to_have_value("54")
         await p.locator("#rwBarcodeLog").click()
         await p.get_by_text("Test food (50 g)", exact=True).wait_for()
-        await p.locator("[data-premium=savedMeals]").click()
+        await p.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await p.locator("[data-premium=savedMeals]").click()
         await p.locator("#rwMealName").fill("Lunch")
         await p.locator("[data-premium=saveMeal]").click()
         await p.evaluate("""async()=>{
@@ -155,7 +155,7 @@ async def main():
         await expect(p.get_by_text("Side saved elsewhere",exact=True)).to_be_visible()
         saved_meals=await p.evaluate("async()=>(await RWDB.get('meals',window.testMealDay)).map(meal=>meal.name)")
         assert saved_meals==["Test food (50 g)","Side saved elsewhere","Test food (50 g)"]
-        await p.locator("[data-premium=savedMeals]").click()
+        await p.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await p.locator("[data-premium=savedMeals]").click()
         before_days=await p.evaluate("()=>RWDB.all('meals')")
         original_time=datetime.fromtimestamp((await p.evaluate("()=>Date.now()"))/1000, timezone.utc)
         await p.clock.set_fixed_time(original_time+timedelta(days=1))
@@ -164,7 +164,7 @@ async def main():
         assert await p.evaluate("()=>RWDB.all('meals')")==before_days
         await p.clock.set_fixed_time(original_time)
         await p.reload()
-        await p.locator("[data-premium=savedMeals]").click()
+        await p.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await p.locator("[data-premium=savedMeals]").click()
         await p.get_by_role("button",name="Review portion",exact=True).click(timeout=3500)
         portion=p.get_by_role("dialog",name="Review saved meal portion")
         await portion.get_by_label("Amount to log").select_option("0.5")
@@ -173,7 +173,7 @@ async def main():
         assert await p.evaluate("()=>RWDB.all('meals')")==before_days
         await portion.get_by_role("button",name="Cancel",exact=True).click()
         assert await p.evaluate("()=>RWDB.all('meals')")==before_days
-        await p.locator("[data-premium=savedMeals]").click()
+        await p.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await p.locator("[data-premium=savedMeals]").click()
         await p.get_by_role("button",name="Review portion",exact=True).click()
         await portion.get_by_label("Amount to log").select_option("0.5")
         # Edit the preset after review; the stale copy cannot be logged.
@@ -186,7 +186,7 @@ async def main():
         await expect(p.locator(".toast")).to_contain_text("The saved meal changed")
         assert await p.evaluate("()=>RWDB.all('meals')")==before_days
         await p.reload()
-        await p.locator("[data-premium=savedMeals]").click()
+        await p.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await p.locator("[data-premium=savedMeals]").click()
         await p.get_by_role("button",name="Review portion",exact=True).click()
         await portion.get_by_label("Amount to log").select_option("0.5")
         await expect(portion.get_by_role("status")).to_contain_text("40 kcal")
@@ -197,7 +197,7 @@ async def main():
         assert len(after_days)==len(before_days) and len(changed)==1 and dict(after_days)[changed[0]][:-1]==dict(before_days)[changed[0]]
         assert dict(after_days)[changed[0]][-1]["cal"]==40
         # Renaming and removing affect only the reusable preset, never the diary.
-        await p.locator("[data-premium=savedMeals]").click()
+        await p.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await p.locator("[data-premium=savedMeals]").click()
         await p.get_by_role("button",name="Rename",exact=True).click()
         rename=p.get_by_role("dialog",name="Rename saved meal")
         await expect(rename.get_by_role("button",name="Save name")).to_be_disabled()
@@ -231,7 +231,7 @@ async def main():
         await expect(p.locator(".toast")).to_contain_text("The saved meal changed")
         assert (await p.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"][0]["items"][0]["cal"]==81
         await p.reload()
-        await p.locator("[data-premium=savedMeals]").click()
+        await p.wait_for_function("()=>{const d=document.querySelector('.fuel-more');if(d)d.open=true;return !!d}"); await p.locator("[data-premium=savedMeals]").click()
         await target.get_by_role("button",name="Remove",exact=True).click()
         await removal.get_by_role("button",name="Remove saved meal",exact=True).evaluate("b=>{b.click();b.click();}")
         await expect(p.locator(".toast")).to_contain_text("Saved meal removed.")

@@ -764,27 +764,44 @@ window.RWGuidedSession = (() => {
         try { return await speakOnDevice(spokenText, controller.signal, scope.style, true); }
         finally { if(request===controller)finishedRoutineSay=controller; }
       }
+      const mixer=window.RWCoachAudioSession?.shared;
+      let lease;
+      const holds=()=>{
+        if(!lease?.ok)return false;
+        const snap=mixer.snapshot();
+        return snap.sessionId===lease.sessionId&&snap.owner==="guided_cue"&&snap.state==="speaking_cue";
+      };
+      const release=()=>{if(holds())mixer.release("guided_cue",{sessionId:lease.sessionId});};
+      const stopClip=()=>{
+        if(holds()&&window.RWNativeAudio?.active)window.RWNativeAudio.stop?.();
+        release();
+      };
       try {
         const blob = cached||await voiceBlob(spokenText, scope, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
         if (!owned()) return;
-        if (canListen()) {
+        lease=mixer?.acquire("guided_cue","speaking_cue",{duck:true});
+        if(mixer&&!lease?.ok)return status(text+" (Audio busy.)");
+        controller.signal.addEventListener("abort",stopClip,{once:true});
+        if(window.RWNativeAudio?.active&&typeof window.RWNativeAudio.clip==="function"){
+          // Audio-owner builds report completion. Don't hold the duck until a watchdog fires.
+          let played=false;
+          try { played=await window.RWNativeAudio.clip(blob,{duck:true,alive:()=>owned()&&(!mixer||holds())}); }
+          finally { controller.signal.removeEventListener("abort",stopClip);release(); }
+          if(!played&&owned())status(text+" (Audio unavailable.)");
+        } else if (canListen()) {
           const data = await blobToB64(blob);
-          // A setting or visit may change while the native bytes are encoded.
-          if (owned()) {
-            // The installed bridge sends no end callback for this cue.
-            // Leave room for its bounded native player to finish.
-            nativeRoutineCueUntil=Date.now()+45000;
-            try{window.RWCoachAudioSession?.shared?.acquire?.("guided_cue","speaking_cue",{duck:true});}catch{}
-            native({type:"guidedCue", audio:data, format:blob.type === "audio/wav" ? "wav" : "mp3"});
-          }
+          if (!owned()||mixer&&!holds())return release();
+          // Older bridges do not send a completion event.
+          nativeRoutineCueUntil=Date.now()+45000;
+          native({type:"guidedCue", audio:data, format:blob.type === "audio/wav" ? "wav" : "mp3"});
         } else {
-          try{window.RWCoachAudioSession?.shared?.acquire?.("guided_cue","speaking_cue",{duck:true});}catch{}
           audio = new Audio(URL.createObjectURL(blob));
-          audio.addEventListener?.("ended",()=>{try{window.RWCoachAudioSession?.shared?.release?.("guided_cue");}catch{}},{once:true});
+          audio.addEventListener?.("ended",release,{once:true});
+          audio.addEventListener?.("error",release,{once:true});
           await audio.play();
         }
       } catch {
-        try{window.RWCoachAudioSession?.shared?.release?.("guided_cue");}catch{}
+        release();
         if (owned()) status(text + " (Audio unavailable.)");
       } finally { if(request===controller)finishedRoutineSay=controller; }
     }
@@ -2332,12 +2349,11 @@ window.RWGuidedSession = (() => {
     }
     function controls() {
       if (!enabled()) return offersManualResume(state().ACTIVE)
-        ? '<div class="row wrap"><button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button><button class="btn sm" data-act="guideStart">Guided Coach</button></div>'
-        : '<button class="btn sm" data-act="guideStart">Guided Coach</button>';
+        ? '<div class="row wrap"><button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button><button class="btn sm" data-act="guideStart">Guided Coach options</button></div>'
+        : '<button class="btn sm" data-act="guideStart">Guided Coach options</button>';
       return `<div class="card stack"><b>Guided Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>${ownsPlanReview(session.voicePlanReview?.id)?renderInlinePlanReview?.(session.voicePlanReview.id)||"":""}${completeSetReceiptMarkup()}${promptedSetReceiptMarkup()}${window.RW_NATIVE?.coachWake&&state().S.settings.coachWakeEnabled===true&&!micMuted()&&!session.quiet?
         '<p class="small mute" style="margin:0">Say your wake phrase for another check-in while BeyondRep is open. You don’t need to stop your music.</p>':""}
         <div class="row">${canListen() && !micMuted() ? '<button class="btn sm pri" data-act="guideListen">Voice check-in</button>' : ''}
-        <button class="btn sm" data-act="liveCoach">Talk to Coach</button>
         <button class="btn sm" data-act="guideType">Type check-in</button>
         ${canListen() ? `<button class="btn sm ghost" data-act="guideMicToggle">${micMuted() ? "Unmute microphone" : "Mute microphone"}</button>` : ""}
         ${!session.pending && cameraSet() ? '<button class="btn sm" data-act="guideHard">Too hard</button><button class="btn sm" data-act="guideRight">About right</button><button class="btn sm" data-act="guideEasy">Too easy</button>' : ''}

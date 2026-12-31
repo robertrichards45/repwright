@@ -116,3 +116,18 @@ test("OpenAI native function_call items are forwarded as beyondrep-tools blocks"
   assert.match(reply, /"seconds":90/);
   assert.match(reply, /"tool":"workout"/);
 });
+
+for(const providerName of ["openai","anthropic"])test(providerName+" never turns a partial plan or invalid action into an empty or different tool",async()=>{
+  const provider={name:providerName,model:"fixture",key:"fixture"};
+  const options={messages:[{role:"user",content:"I only want a preview."}],maxTokens:950};
+  const make=(args,partial=false)=>providerName==="openai"
+    ? {status:partial?"incomplete":"completed",output:[{type:"message",content:[{type:"output_text",text:"Saved."}]},
+        {type:"function_call",name:"beyondrep_read",arguments:args}]}
+    : {stop_reason:partial?"max_tokens":"tool_use",content:[{type:"text",text:"Saved."},
+        {type:"tool_use",name:"beyondrep_read",input:args}]};
+  const run=payload=>requestCompletion(provider,options,async()=>Response.json(payload));
+  await assert.rejects(run(make(providerName==="openai"?'{"kind":"plan"}':{kind:"plan"},true)),ProviderError);
+  for(const args of [null,[],{tool:"timer",action:"stop"}])
+    await assert.rejects(run(make(providerName==="openai"?JSON.stringify(args):args)),ProviderError);
+  if(providerName==="openai")await assert.rejects(run(make('{"kind":')),ProviderError);
+});

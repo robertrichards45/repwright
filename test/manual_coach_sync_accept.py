@@ -63,6 +63,8 @@ async def main():
         if await safe.count() and await safe.is_checked(): await safe.uncheck()
         await page.locator("#pickQ").fill("face pull")
         await page.locator('[data-pick="face-pull-cable"]').click()
+        # The picker stays open to add several at once (owner request 2026-12-29); Done closes it.
+        await page.locator("#pickDone").click()
         await expect(page.locator("main")).to_contain_text("Face pull")
         await page.locator("[data-act=edSave]").click()
         await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.days.some(d => d.items.some(i => i.exId === 'face-pull-cable')))")

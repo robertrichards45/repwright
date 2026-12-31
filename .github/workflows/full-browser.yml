@@ -4,8 +4,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
+  # Not on push to main: a pull request must be up to date with main to merge, so exactly this code has just been tested.
   workflow_dispatch:
 permissions:
   contents: read
@@ -88,9 +87,15 @@ jobs:
           remaining_status=0
           suites=(
             test/accept.py
+            test/less_is_more_accept.py
             test/coach_confirmation_persistence_accept.py
             test/my_workouts_accept.py
             test/my_workouts_remove_set_accept.py
+            test/my_workouts_keeps_work_accept.py
+            test/exercise_rename_accept.py
+            test/edit_finished_workout_accept.py
+            test/coach_known_injury_accept.py
+            test/swap_outside_rules_accept.py
             test/accessibility_accept.py
             test/ai_disclosure_accept.py
             test/watch_coach_readonly_accept.py
@@ -249,7 +254,9 @@ jobs:
             test/account_ai_access_accept.py
             test/nutrition_macro_targets_accept.py
             test/meal_plan_types_accept.py
+            test/custom_nutrients_calendar_accept.py
             test/coach_meal_plan_accept.py
+            test/meal_reminders_accept.py
             test/device_integration_sim_accept.py
             test/device_recovery_sim_accept.py
             test/device_sync_accept.py
@@ -271,6 +278,7 @@ jobs:
             test/watch_rest_day_brief_accept.py
             test/workout_reminder_notifications_accept.py
             test/coach_tools_accept.py
+            test/coach_plan_equipment_review_accept.py
             test/coach_approvals_accept.py
             test/coach_new_plan_keeps_current_accept.py
             test/coach_saved_data_contracts_accept.py

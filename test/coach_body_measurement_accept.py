@@ -106,7 +106,7 @@ async def main():
         other = await ctx.new_page()
         await other.goto(BASE + "/#body")
         await expect(other.locator("#bodyDate")).to_be_visible()
-        await other.locator("#b_neck").fill("16")
+        await other.wait_for_function("()=>{const d=document.querySelector('#bodyOptional');if(d)d.open=true;return !!d}"); await other.wait_for_function("()=>{const d=document.querySelector('#bodyMethods');if(d)d.open=true;return !!d}"); await other.locator("#b_neck").fill("16")
         await other.locator("#bodyLengthMethod").select_option("tape")
         saveButton = other.get_by_role("button", name="Save measurements", exact=True)
         await saveButton.click()

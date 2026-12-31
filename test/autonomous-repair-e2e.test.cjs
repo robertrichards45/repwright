@@ -327,8 +327,10 @@ test("Conflict prevention, historical version skip, Level-3 gate, escalation cap
     const auditImport = pipeline.importAuditFindings(CODEX_AUDIT_FINDINGS);
     assert.equal(auditImport.ok, true);
     assert.equal(auditImport.imported, 10);
-    const ac003 = pipeline.summary().jobs.find(j => j.id === "AC-003");
-    assert.notEqual(ac003.state, "monitoring");
+    // An unverified finding (AC-004) is never marked resolved by the import; a verified one (AC-003) is.
+    const ac004 = pipeline.summary().jobs.find(j => j.id === "AC-004");
+    assert.notEqual(ac004.state, "monitoring");
+    assert.equal(pipeline.summary().jobs.find(j => j.id === "AC-003").state, "monitoring");
     const ac001 = pipeline.summary().jobs.find(j => j.id === "AC-001");
     assert.equal(ac001.state, "monitoring");
     assert.equal(classifyVersionStatus(["1.4.0+old"], "cur99999"), "historical");

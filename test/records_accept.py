@@ -2,6 +2,7 @@
 import asyncio, os, re
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 async def _finish_tap(pg, button):
     """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
@@ -24,7 +25,9 @@ async def date_only_travel(browser):
         await expect(page.get_by_role("dialog",name="Add past workout")).to_have_count(0)
 
     source = await browser.new_context(timezone_id="Pacific/Kiritimati", locale="en-US", service_workers="block")
+    await source.add_init_script(UNFOLD)
     destination = await browser.new_context(timezone_id="America/Los_Angeles", locale="en-US", service_workers="block")
+    await destination.add_init_script(UNFOLD)
     try:
         for context in (source, destination):
             await context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(BASE+"/") else route.abort())
@@ -51,7 +54,7 @@ async def date_only_travel(browser):
         await moved.get_by_role("button",name="Close",exact=True).click()
         await moved.goto(BASE+"/#progress")
         async with moved.expect_download() as exported:
-            await moved.get_by_role("button",name="Sets (CSV)",exact=True).click()
+            await moved.goto(BASE+"/#settings/data"); await moved.get_by_role("button",name="Sets (CSV)",exact=True).click()
         path = await (await exported.value).path()
         assert "2026-12-07,,Travel workout," in path.read_text(encoding="utf-8")
     finally:
@@ -61,6 +64,7 @@ async def date_only_travel(browser):
 
 async def strength_trend_evidence(browser):
     c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await c.add_init_script(UNFOLD)
     try:
         await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         pg=await c.new_page()
@@ -100,7 +104,7 @@ async def strength_trend_evidence(browser):
         await expect(pg.locator("#exFig")).to_contain_text("at least 2 sessions")
         await mode.select_option("each")
         await expect(pg.locator("#exFig circle")).to_have_count(2)
-        bests=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True))
+        await pg.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); bests=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True))
         await expect(bests.locator("a")).to_have_count(2)
         await expect(bests.get_by_role("link").filter(has_text="per dumbbell")).to_have_attribute("href","#session/each-second")
         await expect(bests.get_by_role("link").filter(has_text="total")).to_have_attribute("href","#session/total")
@@ -115,6 +119,7 @@ async def strength_trend_evidence(browser):
 
 async def progress_uses_entered_calendar_day(browser):
     c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await c.add_init_script(UNFOLD)
     try:
         await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         pg=await c.new_page()
@@ -139,7 +144,7 @@ async def progress_uses_entered_calendar_day(browser):
         await pg.reload()
         await expect(pg.locator("#strengthTrendLatest")).to_contain_text("135 lb")
         await expect(pg.locator("#exFig circle")).to_have_count(2)
-        best=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True)).get_by_role("link")
+        await pg.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); best=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True)).get_by_role("link")
         await expect(best).to_have_attribute("href","#session/known-day")
         await best.click()
         await expect(pg.get_by_role("heading",name="known-day",exact=True)).to_be_visible()
@@ -150,6 +155,7 @@ async def progress_uses_entered_calendar_day(browser):
 
 async def older_history_is_searchable(browser):
     c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await c.add_init_script(UNFOLD)
     try:
         await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         pg=await c.new_page()
@@ -190,6 +196,7 @@ async def older_history_is_searchable(browser):
 
 async def progress_distinguishes_logged_workouts(browser):
     context=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await context.add_init_script(UNFOLD)
     try:
         await context.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         page=await context.new_page()
@@ -210,8 +217,17 @@ async def progress_distinguishes_logged_workouts(browser):
         await expect(page.get_by_role("region",name="Training totals").locator(".fp-tile").filter(has_text="Records set")).to_have_text(re.compile(r"0\s*Records set"))
         await expect(page.locator("#progEx option")).to_have_count(1)
         await expect(page.locator("#progEx")).to_have_value("barbell-bench-press")
-        marker=page.get_by_role("link",name=re.compile("2026-12-10: Marked workout"))
+        marker=page.get_by_role("button",name=re.compile("10, 2026-12-10: Marked workout"))
         await marker.click()
+        sheet=page.locator("#sheet")
+        await expect(sheet.get_by_text("Completion only",exact=True)).to_be_visible()
+        await expect(sheet.get_by_text("Workout details",exact=True)).to_have_count(0)
+        await sheet.get_by_role("button",name="Share day recap").click()
+        share=await page.locator("#shareText").input_value()
+        assert "Completion only" in share and "Barbell row" not in share, share
+        await page.locator("#sheet").get_by_role("button",name="Close",exact=True).click()
+        await marker.click()
+        await page.locator("#sheet").get_by_role("button",name="Open workout").click()
         await expect(page.get_by_text("Completion only",exact=True)).to_be_visible()
         assert await page.evaluate("()=>RWDB.all('sessions')")==saved
     finally:
@@ -220,6 +236,7 @@ async def progress_distinguishes_logged_workouts(browser):
 
 async def progress_milestones_show_verified_dates(browser):
     context=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    await context.add_init_script(UNFOLD)
     try:
         await context.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
         page=await context.new_page()
@@ -246,7 +263,7 @@ async def progress_milestones_show_verified_dates(browser):
         await expect(totals.filter(has_text="This month")).to_have_text(re.compile(r"3\s*This month"))
         await expect(totals.filter(has_text="Records set")).to_have_text(re.compile(r"3\s*Records set"))
         await expect(page.locator("#consFig .bv").last).to_have_attribute("title",re.compile(r": 3 workouts$"))
-        milestones=page.get_by_role("region",name="Milestones")
+        await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); milestones=page.get_by_role("region",name="Milestones")
         await expect(milestones.locator(".li b")).to_have_text(["Latest record","Timed record","Earlier record"])
         for name,date in [("Latest record","Dec 10"),("Timed record","Dec 9"),("Earlier record","Dec 7")]:
             await expect(milestones.locator(".li").filter(has_text=name)).to_contain_text(date)
@@ -265,6 +282,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await ctx.add_init_script("""window.__said = []; Object.defineProperty(window, 'speechSynthesis', {configurable:true,
           value:{speaking:false, speak(u) { window.__said.push(u.text); }, cancel() {}, getVoices() { return []; }}});""")
@@ -277,7 +295,7 @@ async def main():
               sets:[{id:'a',t:'n',w:'135',u:'lb',r:'8',done:true},{id:'b',t:'n',w:'135',u:'lb',r:'8',done:true}]},
              {uid:'c',exId:'barbell-curl',name:'Barbell curl',kind:'strength',target:{sets:1,reps:'10'},sets:[{id:'c1',t:'n',w:'60',u:'lb',r:'10',done:true}]}]}); }""")
         await page.reload(); await page.wait_for_timeout(500)
-        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#settings/all"); await page.wait_for_timeout(300)
         await page.get_by_label("Say new records out loud when I finish").check(); await page.wait_for_timeout(300)
         await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
         await page.get_by_role("button", name="Start blank workout", exact=True).click()
@@ -304,7 +322,7 @@ async def main():
         # Milestones on Progress, and sharing one record carries only the exercise and numbers.
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         await page.goto(BASE + "/#progress"); await page.wait_for_timeout(400)
-        card = await page.locator("section[aria-labelledby=msHd]").inner_text()
+        await page.wait_for_function("()=>{const d=document.querySelector('.progress-more');if(d)d.open=true;return !!d}"); card = await page.locator("section[aria-labelledby=msHd]").inner_text()
         assert "Active in 2 of the last 8 weeks" in card and "Rest days never count against you" in card and "This week: 1 workout," in card, card
         assert "Heaviest yet: 140 lb × 5" in card and "2 records this month" in card, card
         await page.locator("[data-act=shareRecord]").first.click(); await page.wait_for_timeout(300)
@@ -315,7 +333,7 @@ async def main():
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         # Quiet overrides this otherwise-enabled automatic spoken celebration,
         # but must still save the result and show the same evidence.
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await page.get_by_role("radiogroup",name="Coach mode").get_by_role("radio",name="Quiet",exact=True).click()
         await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideQuiet===true")
         assert await page.get_by_label("Say new records out loud when I finish").is_checked()
@@ -381,6 +399,7 @@ async def main():
         assert await page.evaluate("()=>RWDB.get('sessions','imported-single-side')")==before
         assert not errors, errors
         overnight = await browser.new_context(timezone_id="America/New_York",service_workers="block")
+        await overnight.add_init_script(UNFOLD)
         await overnight.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         shift=await overnight.new_page()
         await shift.clock.set_fixed_time(datetime(2026,6,1,7,30,tzinfo=timezone.utc))

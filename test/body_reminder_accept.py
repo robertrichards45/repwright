@@ -4,6 +4,7 @@ import os
 from datetime import datetime, timezone
 
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
@@ -12,6 +13,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="UTC")
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         page = await ctx.new_page()
         errors = []
@@ -30,7 +32,7 @@ async def main():
         due = page.get_by_role("region", name="Measurement check-in due")
         save = settings.get_by_role("button", name="Save check-in settings")
         cadence = settings.locator("#bodyReminderCadence")
-        await expect(cadence).to_have_value("0")
+        await page.wait_for_function("()=>{const d=document.querySelector('.body-more');if(d)d.open=true;return !!d}"); await expect(cadence).to_have_value("0")
         await cadence.select_option("7")
         await save.click()
         await expect(settings).to_contain_text("Next check-in: 2026-12-14")
@@ -64,7 +66,7 @@ async def main():
         await cadence.select_option("0")
         await save.click()
         await expect(page.locator(".toast")).to_contain_text("check-ins are off")
-        await expect(cadence).to_have_value("0")
+        await page.wait_for_function("()=>{const d=document.querySelector('.body-more');if(d)d.open=true;return !!d}"); await expect(cadence).to_have_value("0")
         await set_day(28)
         await page.goto(BASE + "/#today")
         await expect(due).to_have_count(0)

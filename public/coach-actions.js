@@ -146,6 +146,10 @@
   function matchExercise(name, library, context = []) {
     const t = normalize(name).replace(/^(?:the|my|your) /, "").replace(/ (?:set|sets|exercise)$/, "").trim();
     if (!t) return null;
+    // The athlete's own name for an exercise (x.aka) is that exercise, for every tool and command that looks one up.
+    const plain = value => normalize(value).replace(/[^a-z0-9]+/g, " ").trim(), own = [plain(t), plain(name)];
+    const named = library.find(x => x.aka && own.includes(plain(x.aka)));
+    if (named) return named;
     const byId = new Map(library.map(x => [x.id, x]));
     const contextIds = new Set(context);
     for (const [re, id] of ALIASES) if (re.test(t)) {
@@ -195,7 +199,8 @@
     const id = pool.filter(x => x.id === key);
     if (id.length) return id.length === 1 ? id[0] : null;
     const canonical = value => normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
-    const exact = pool.filter(x => canonical(x.n) === canonical(key));
+    // The athlete's own name for an exercise (x.aka) counts as its name.
+    const exact = pool.filter(x => canonical(x.n) === canonical(key) || (x.aka && canonical(x.aka) === canonical(key)));
     if (exact.length) return exact.length === 1 ? exact[0] : null;
     return matchExercise(name, pool, context) || matchExercise(name, library, context);
   }
@@ -6608,13 +6613,15 @@
     "potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"]) {
     const next = {...entry};
     let scaled = 0;
-    for (const key of fields) {
+    const NC = root.RWNutrition || (typeof module === "object" && module.exports ? require("./nutrition-core.js") : null);
+    const allFields = [...new Set([...fields, ...Object.keys(entry).filter(k => NC?.customNutrientOf(k))])];
+    for (const key of allFields) {
       const v = entry[key];
       if (v == null || (typeof v === "string" && !v.trim())) continue;
       const n = Number(v);
       if (!Number.isFinite(n) || n < 0) return null;
       const amount = Math.round(n * factor * 1000) / 1000;
-      if (amount > (key === "cal" ? 20000 : ["sodium", "potassium", "calcium", "cholesterol", "magnesium", "vitaminC"].includes(key) ? 100000 : 2500)) return null;
+      if (amount > (NC?.customNutrientOf(key)?.max ?? (key === "cal" ? 20000 : ["sodium", "potassium", "calcium", "cholesterol", "magnesium", "vitaminC"].includes(key) ? 100000 : 2500))) return null;
       next[key] = amount; scaled++;
     }
     if (!scaled) return null;

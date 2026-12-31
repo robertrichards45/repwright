@@ -72,7 +72,7 @@ async def run(p, base, collecting):
     # Backup status (RW-P56.02): never backed up, then a created file is recorded with counts.
     await page.goto(base + "/#help")
     await expect(page.locator(".li", has_text="Backup")).to_contain_text("No")
-    await page.goto(base + "/#settings")
+    await page.goto(base + "/#settings/all")
     async with page.expect_download() as dl:
         await page.locator("[data-act=backup]").click()
     await (await dl.value).path()

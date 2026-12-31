@@ -70,8 +70,9 @@
 
     for (const s of list) {
       const at = s.end || s.start;
+      if (at>now || s.completionOnly) continue;
       for (const ex of s.exercises || []) {
-        if (!ex || ex.kind === "cardio" || ex.skipped) continue;
+        if (!ex || ex.kind === "cardio" || ex.skipped || ex.assisted) continue;
         const key = String(ex.exId || ex.name || "").trim();
         if (!key) continue;
         const doneSets = (ex.sets || []).filter(z => z && z.done && z.t !== "w");
@@ -101,6 +102,8 @@
           exId: ex.exId || key,
           name: ex.name || key,
           pattern: ex.p || ex.pattern || "",
+          loadBasis: ex.loadBasis || null,
+          attempts: doneSets.filter(z=>["lb","kg"].includes(z.u)&&Number.isInteger(+z.r)&&+z.r>0),
           sets: doneSets.length,
           best1rm,
           topWeightLb,
@@ -120,32 +123,62 @@
     const list = Array.isArray(recommendations) ? recommendations : [];
     return list.map(rec => {
       if (!rec || !rec.exId || !Number.isFinite(rec.at)) return { ...rec, outcome: rec?.outcome || "pending" };
-      const exposures = (byLift.get(rec.exId) || []).filter(e => e.at > rec.at);
-      if (!exposures.length) return { ...rec, outcome: "pending" };
-      const next = exposures[0];
-      const recLoadLb = rec.recommendedLoad != null ? toLb(rec.recommendedLoad, rec.unit || units) : null;
-      let effective = false;
-      let evidence = "";
-      if (rec.kind === "increase_load" && recLoadLb) {
-        effective = next.topWeightLb >= recLoadLb * 0.98 && next.topReps >= (rec.minReps || 5) && (next.avgRpe == null || next.avgRpe <= 9.2);
-        evidence = effective
-          ? `Completed ${Math.round(fromLb(next.topWeightLb, units))} ${units} × ${next.topReps} after recommendation.`
-          : `Next session logged ${Math.round(fromLb(next.topWeightLb, units))} ${units} × ${next.topReps}${next.avgRpe ? ` at RPE ${next.avgRpe.toFixed(1)}` : ""}; consider holding or consolidating before adding load.`;
-      } else if (rec.kind === "deload" || rec.kind === "reduce_load") {
-        effective = next.avgRpe == null || next.avgRpe <= 8;
-        evidence = effective
-          ? `Recovery session stayed controlled${next.avgRpe ? ` (RPE ${next.avgRpe.toFixed(1)})` : ""}.`
-          : `Effort remained high (RPE ${next.avgRpe.toFixed(1)}); extend recovery focus.`;
-      } else {
-        effective = exposures.length > 0;
-        evidence = `Follow-up session recorded (${next.sets} sets).`;
+      // A repeated visit alone is not a result. Compare with the last known
+      // baseline and stop at a superseding decision about the same lift.
+      const all = byLift.get(rec.exId) || [];
+      const baseline = all.filter(e => e.at < rec.at).at(-1);
+      const until = list.reduce((end, other) =>
+        other?.exId === rec.exId && Number.isFinite(other.at) && other.at > rec.at ? Math.min(end, other.at) : end, Infinity);
+      const pending = {...rec, outcome:"pending"};
+      const target = rec.recommendedLoad != null ? toLb(rec.recommendedLoad, rec.unit || units) : null;
+      if (!baseline || rec.verified === false) return pending;
+      if (!baseline.attempts.some(z=>toLb(z.w,z.u)===baseline.topWeightLb && +z.r===baseline.topReps)) return pending;
+      const next = all.filter(e => e.at > rec.at && e.at < until && baseline.loadBasis === e.loadBasis)
+        .map(e=>{
+          // Match the work performed at the agreed load, even if a lighter
+          // back-off set produced a higher estimated one rep max.
+          // A recovery week is judged at its prescribed
+          // load too; with none recorded, at the day's top set.
+          const weight=target||(rec.kind==="increase_load"?null:e.topWeightLb);
+          if(!weight)return null;
+          const attempts=e.attempts.filter(z=>Math.abs(toLb(z.w,z.u)-weight)<0.001);
+          if(!attempts.length)return null;
+          const effort=attempts.map(z=>Number(z.rpe)).filter(v=>v>=1&&v<=10);
+          return {...e,topWeightLb:weight,topReps:Math.max(...attempts.map(z=>Number(z.r))),
+            avgRpe:effort.length?effort.reduce((a,b)=>a+b,0)/effort.length:null};
+        }).filter(Boolean).at(-1);
+      const result = e => Math.round(fromLb(e.topWeightLb,units)*100)/100 + " " + units + " × " + e.topReps +
+        (e.avgRpe == null ? "" : " (average effort " + e.avgRpe.toFixed(1) + "/10)");
+      if (!next) {
+        // Two separate high-effort declines make a verified increase a bad
+        // next step, even if nobody tried it. Never report a failed attempt.
+        if(rec.verified===true&&rec.kind==="increase_load"&&target>baseline.topWeightLb){
+          const recent=all.filter(e=>e.at>rec.at&&e.at<until&&baseline.loadBasis===e.loadBasis).slice(-2);
+          if(recent.length===2&&recent[1].at-recent[0].at>=DAY_MS&&recent.every(e=>
+            e.avgRpe>=9&&e.topWeightLb<baseline.topWeightLb&&e.best1rm<baseline.best1rm&&
+            e.attempts.some(z=>toLb(z.w,z.u)===e.topWeightLb&&+z.r===e.topReps))){
+            return {...rec,outcome:"ineffective",evaluatedAt:recent[1].at,
+              evidence:"No recorded attempt at the new load. Two lighter sessions felt hard. Before, "+result(baseline)+". Latest, "+result(recent[1])+"."};
+          }
+        }
+        return pending;
       }
-      return { ...rec, outcome: effective ? "effective" : "ineffective", evidence, evaluatedAt: next.at };
+      const evidence = "Before, " + result(baseline) + ". Latest comparable session, " + result(next) + ".";
+      let effective;
+      if (rec.kind === "increase_load" && target) {
+        const minimum = Number(rec.minReps) > 0 ? Number(rec.minReps) : baseline.topReps;
+        effective = next.topReps >= minimum && (next.avgRpe == null || next.avgRpe <= 9.2);
+      } else if (rec.kind === "deload" || rec.kind === "reduce_load") {
+        if (next.avgRpe == null || next.topWeightLb >= baseline.topWeightLb ||
+            (target && next.topWeightLb > target + 0.001)) return {...pending,evidence};
+        effective = next.avgRpe <= 8;
+      } else return {...pending,evidence};
+      return {...rec, outcome:effective ? "effective" : "ineffective", evidence, evaluatedAt:next.at, liftName:next.name};
     });
   }
 
   function analyzePerformance({ sessions = [], units = "lb", plates = null, recommendations = [], now = Date.now() } = {}) {
-    const list = (Array.isArray(sessions) ? sessions : []).filter(s => s && Number.isFinite(s.end || s.start));
+    const list = (Array.isArray(sessions) ? sessions : []).filter(s => s && Number.isFinite(s.end || s.start) && (s.end || s.start) <= now);
     if (!list.length) {
       return {
         hasData: false,
@@ -1467,13 +1500,13 @@
     todayYmd = "",
     now = Date.now(),
   } = {}) {
-    const all = Array.isArray(sessions) ? sessions.filter(s => s && Number.isFinite(s.end || s.start)) : [];
+    const all = Array.isArray(sessions) ? sessions.filter(s => s && Number.isFinite(s.end || s.start) && (s.end || s.start)<=now) : [];
     const last28 = all.filter(s => now - (s.end || s.start) <= 28 * DAY_MS);
     const prior28 = all.filter(s => {
       const age = now - (s.end || s.start);
       return age > 28 * DAY_MS && age <= 56 * DAY_MS;
     });
-    const perf = analyzePerformance({ sessions: all, units, plates, recommendations, now });
+    const perf = analyzePerformance({ sessions: all, units, plates, recommendations:recommendations.length?recommendations:decisions, now });
     const cardio = analyzeCardioProgression({ sessions: all, now });
     const nutrition = analyzeNutritionAndRecovery({ foodByDay, targets, waterState, sessions: all, days: 28, todayYmd });
     const programEval = program ? evaluateProgram({ program, sessions: all, profile, units, plates, recommendations, now }) : null;
@@ -1484,8 +1517,10 @@
     if (!cardio.hasData) uncertainties.push("No cardio sessions logged in the last 28 days.");
 
     const decisionList = Array.isArray(decisions) ? decisions.slice(-10) : [];
-    const effectiveDecisions = decisionList.filter(d => d && d.outcome === "improved").length;
-    const ineffectiveDecisions = Array.isArray(perf?.avoidRepeating) ? perf.avoidRepeating.length : 0;
+    const outcomes=decisionList.map(d=>perf?.recommendationOutcomes?.find(r=>
+      d&&r.at===d.at&&r.exId===d.exId&&r.kind===d.kind&&r.id===d.id)?.outcome);
+    const effectiveDecisions = outcomes.filter(x=>x==="effective").length;
+    const ineffectiveDecisions = outcomes.filter(x=>x==="ineffective").length;
 
     const nextMonthActions = [];
     if (programEval?.actions?.length) nextMonthActions.push(...programEval.actions.map(a => a.reason));
@@ -1758,6 +1793,8 @@
 
   // Event-driven proactive coaching detector (pure local deterministic check, zero AI cost, cooldown-deduped).
   function evaluateProactiveCoaching({
+    readiness = "ready",
+    units = "lb",
     program = null,
     sessions = [],
     foodByDay = {},
@@ -1772,20 +1809,31 @@
   } = {}) {
     const COOLDOWN_MS = 24 * 3600 * 1000;
     const isCooled = key => Number.isFinite(cooldowns?.[key]) && (now - cooldowns[key]) < COOLDOWN_MS;
+    const mayProgress = readiness === "ready";
     const opportunities = [];
 
-    if (Array.isArray(missedWorkouts) && missedWorkouts.length && !isCooled("missed_workout")) {
+    if (mayProgress && Array.isArray(missedWorkouts) && missedWorkouts.length && !isCooled("missed_workout")) {
       const m = missedWorkouts[0];
+      const name = m.d?.name || m.name || m.day || "the scheduled workout";
       opportunities.push({
         id: "missed_workout",
         priority: 1,
-        title: `Missed ${m.name || m.day || "workout"}`,
-        message: `You missed ${m.name || m.day || "a scheduled workout"}. Want me to fit it into an open recovery day this week?`,
-        actionPrompt: "Help me reorganize my week around my missed workout.",
+        title: `Check the log for ${name}`,
+        message: `No log for ${name}. If you trained, add it to History. Otherwise, keep your next planned workout.`,
+        actionPrompt: "Check my week for unlogged sessions before suggesting a schedule change.",
       });
     }
 
-    const perf = analyzePerformance({ sessions, recommendations, now });
+    const perf = analyzePerformance({ sessions, units, recommendations:recommendations.length ? recommendations : decisions, now });
+    const follow = perf.recommendationOutcomes.filter(r=>r.outcome==="effective" && r.evaluatedAt>now-14*DAY_MS &&
+      now-r.at>=7*DAY_MS).sort((a,b)=>b.evaluatedAt-a.evaluatedAt)[0];
+    if (mayProgress && follow && !isCooled("recommendation_followup")) {
+      opportunities.push({
+        id:"recommendation_followup",priority:2,title:follow.liftName || follow.exId,
+        message:follow.evidence+" You met the target. Keep it steady for another session.",
+        actionPrompt:"Review my last adjustment and the sessions since then."
+      });
+    }
     const avoidRep = Array.isArray(perf?.avoidRepeating) ? perf.avoidRepeating : [];
     const declining = Array.isArray(perf?.declining) ? perf.declining : [];
     const plateaus = Array.isArray(perf?.plateaus) ? perf.plateaus : [];
@@ -1797,7 +1845,7 @@
         id: "ineffective_recommendation",
         priority: 2,
         title: `Adjust strategy for ${a.exId}`,
-        message: `Our previous adjustment on ${a.exId} didn't move the needle. Want to try a different rep range or exercise variation?`,
+        message: a.evidence + " Let's check recovery before adding weight.",
         actionPrompt: `Review ${a.exId} — our last approach didn't work, let's try a different strategy.`,
       });
     }
@@ -1814,7 +1862,7 @@
           : `${d.name} effort spiked recently. Want to schedule a lighter session or deload?`,
         actionPrompt: `My ${d.name} dipped recently — should we adjust load or recovery?`,
       });
-    } else if (plateaus.length && !isCooled("plateau")) {
+    } else if (mayProgress && plateaus.length && !isCooled("plateau")) {
       const pl = plateaus[0];
       opportunities.push({
         id: "plateau",
@@ -1823,7 +1871,7 @@
         message: `${pl.name} has held steady across ${pl.exposures} sessions. Want a structured plan to break through?`,
         actionPrompt: `Help me break my plateau on ${pl.name}.`,
       });
-    } else if (progReady.length && !isCooled("milestone")) {
+    } else if (mayProgress && progReady.length && !isCooled("milestone")) {
       const pr = progReady[0];
       opportunities.push({
         id: "milestone",

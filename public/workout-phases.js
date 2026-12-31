@@ -781,10 +781,15 @@
     const minutes=planned?.[p]?` · ${planned[p]} min`:'';
     const note=p==='warmup'&&!warning&&!authoredWarmup(workout)?warmupNote(workout.warmupNote,!showNote):'';
     const body=phaseBlock(workout,p,category,limits,canUseActivity,r,active,t,planned,warning,true,concrete).replace(`<b>${labels[p]}</b>`,'');
+    // One line until it is opened. A safety warning or a running timer is never folded away; a plan's own written warm-up,
+    // and whatever Guided Coach is talking about, starts open.
+    const fold=concrete?.fold?.((!!warning&&p==='warmup')||t?.phase===p,!row&&allowed&&(!!concrete.guided||(p==='warmup'&&!!authoredWarmup(workout))));
+    const head=`<h3>${labels[p]}</h3><span class="small mute">${row?'Done':allowed?'Optional'+minutes:p==='cooldown'?'After your last set':''}</span>`;
     return `<section class="card stack phase-card phase-${p}${done?' phase-done':''}" aria-label="${labels[p]}" data-phase-card="${p}">
-      <div class="row between"><h3>${labels[p]}</h3><span class="small mute">${row?'Done':allowed?'Optional'+minutes:''}</span></div>
+      ${fold===undefined?`<div class="row between">${head}</div>`:`<details class="phase-fold" ${fold}><summary>${head}</summary><div class="stack">`}
       ${warning&&p==='warmup'?`<p role="alert">${esc(warning)}</p>`:note}${body}${!row&&!allowed&&p==='cooldown'&&!warning?(trackedPhaseItems(workout,p,suggestion,concrete)?concrete.html:`<ol class="phase-steps small mute">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol>`):''}
       ${p==='cooldown'?`<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details>`:''}
+  ${fold===undefined?'':'</div></details>'}
     </section>`;
   }
   const api={warmupCardioRow,startWarmupCardioRow,phaseTimerAllowed,renderCard,setOptionsOpen,plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,nameGeneratedPhases,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,plannedPhaseOrder,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};

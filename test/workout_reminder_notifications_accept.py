@@ -41,7 +41,7 @@ async def main():
             await pg.evaluate("async()=>{const r=await RWDB.get('kv','workoutReminders');r.settings.enabled=false;await RWDB.put('kv','workoutReminders',r);}")
             await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.S"); await pg.wait_for_timeout(800)
             assert (await msgs())[-1]["items"] == []
-            await pg.goto(BASE + "/#settings")
+            await pg.goto(BASE + "/#settings/all")
             await expect(pg.locator("#workoutReminderSettings")).to_contain_text("arrive as notifications")
             assert not errors, errors
             await ctx.close()

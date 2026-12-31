@@ -2,6 +2,7 @@
 import asyncio, json, os
 from pathlib import Path
 from playwright.async_api import async_playwright, expect
+from unfold import UNFOLD
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 CHROMIUM=os.environ.get("REPWRIGHT_CHROMIUM")
 async def state(page):
@@ -16,6 +17,7 @@ async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=CHROMIUM)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,accept_downloads=True)
+        await ctx.add_init_script(UNFOLD)
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         page=await ctx.new_page(); page.set_default_timeout(10000)
         errors=[]; page.on("pageerror",lambda e:errors.append(str(e)))
@@ -24,7 +26,7 @@ async def main():
         await expect(page.locator("#bodyDate")).to_be_visible()
         today=await page.locator("#bodyDate").input_value()
         earlier=await page.evaluate("""() => {const d=new Date();d.setDate(d.getDate()-7);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}""")
-        await page.locator("#bodyDate").fill(earlier)
+        await page.wait_for_function("()=>{const d=document.querySelector('#bodyOptional');if(d)d.open=true;return !!d}"); await page.wait_for_function("()=>{const d=document.querySelector('#bodyMethods');if(d)d.open=true;return !!d}"); await page.locator("#bodyDate").fill(earlier)
         await page.locator("#b_weight").fill("210")
         await page.locator("#bodyWeightMethod").select_option("scale")
         await page.locator("#b_bodyFatPct").fill("24")
@@ -94,23 +96,24 @@ async def main():
         await page.locator("#b_waist").fill("42"); await save(page)
         assert (await state(page))["body"][0]["waist"]==42
         await ctx.set_offline(False)
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         async with page.expect_download() as dl:
             await page.locator("[data-act=backup]").first.click()
         path=await (await dl.value).path()
         backup=json.loads(Path(path).read_text())
         assert backup["state"]["body"]==(await state(page))["body"]
         fresh=await browser.new_context(viewport={"width":390,"height":844})
+        await fresh.add_init_script(UNFOLD)
         await fresh.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         restored=await fresh.new_page();restored.on("pageerror",lambda e:errors.append(str(e)))
-        await restored.goto(BASE+"/#settings")
+        await restored.goto(BASE+"/#settings/all")
         await restored.locator("#restore").set_input_files(path)
         await restored.locator("#restoreConfirm").click()
         await expect(restored.locator(".toast")).to_contain_text("Backup restored")
         assert (await state(restored))["body"]==backup["state"]["body"]
         # Restoring again with a conflicting local weight keeps the local measurement.
         await restored.goto(BASE+"/#body");await restored.locator("#b_weight").fill("206");await restored.locator("#bodyWeightMethod").select_option("scale");await save(restored)
-        await restored.goto(BASE+"/#settings");await restored.locator("#restore").set_input_files(path);await restored.locator("#restoreConfirm").click()
+        await restored.goto(BASE+"/#settings/all");await restored.locator("#restore").set_input_files(path);await restored.locator("#restoreConfirm").click()
         await expect(restored.locator(".toast")).to_contain_text("conflicting measurement fields")
         assert (await state(restored))["body"][0]["weight"]==206
         # Optional measurements have their own comparisons, using only like methods.

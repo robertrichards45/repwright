@@ -21,13 +21,15 @@ async def main():
             await pg.goto(BASE + "/#today")
             await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
             await pg.evaluate(SEED, ts); await pg.reload()
-            await pg.get_by_role("navigation", name="Workout shortcuts").get_by_role("link",name="Plans",exact=True).click()
+            await pg.get_by_role("link",name="Preview plan",exact=True).click()
             edit = pg.locator('main a[href^="#edit/"]').first
             await edit.evaluate("(link) => link.scrollIntoView({block:'center'})")
             await edit.click(); await pg.wait_for_timeout(500)
             bar = await pg.evaluate("() => { const b = document.querySelector('.sticky-actions'); const r = b.getBoundingClientRect(); return {h: r.height, btns: [...b.querySelectorAll('.btn')].map(x => x.textContent.trim()), tops: [...new Set([...b.querySelectorAll('.btn')].map(x => Math.round(x.getBoundingClientRect().top)))]}; }")
             label = f"{w}x{h} {ts}"
-            if bar["btns"] != ["Save changes", "Cancel"]: fails.append(f"{label}: sticky buttons {bar['btns']}")
+            # Add joined Save and Cancel in the pinned row so exercises can be added without scrolling (owner,
+            # 2026-12-29); the row and height limits below still apply.
+            if bar["btns"] != ["Add", "Save changes", "Cancel"]: fails.append(f"{label}: sticky buttons {bar['btns']}")
             if len(bar["tops"]) != 1: fails.append(f"{label}: sticky bar wraps to {len(bar['tops'])} rows")
             if bar["h"] > h * 0.13: fails.append(f"{label}: sticky bar {bar['h']:.0f}px is over 13% of the screen")
             await pg.locator("[data-act=edDup]").scroll_into_view_if_needed()

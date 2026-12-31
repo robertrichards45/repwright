@@ -46,7 +46,7 @@ async def scenario(browser, departure):
           target:{sets:1,reps:'8',rest:90},sets:[{id:'set',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
     }""")
     await page.reload()
-    await page.get_by_role("button", name="Guided Coach", exact=True).click()
+    await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
     await page.get_by_label("Speak workout cues", exact=True).uncheck()
     await page.get_by_role("button", name="Start guided workout", exact=True).click()
     status = page.locator("#guidedStatus")

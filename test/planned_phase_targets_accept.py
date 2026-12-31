@@ -33,7 +33,7 @@ async def main():
         await ctx.set_offline(True)
         await page.reload()
         await page.locator("#rwBuildMinutes").select_option("30")
-        await page.get_by_role("button",name="Build offline",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
         await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
         warm=page.get_by_label("Warm-up target minutes",exact=True)
         cool=page.get_by_label("Cool-down target minutes",exact=True)
@@ -48,7 +48,7 @@ async def main():
         assert await page.evaluate("()=>RWDB.all('programs')")==[]
         await expect(page.locator("#rwBuilderTimeBudget")).to_contain_text("30 min for phase targets")
         await page.locator("#rwBuildMinutes").select_option("120")
-        await page.get_by_role("button",name="Build another version offline",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
         await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
         await page.locator("#rwPlanName").fill("Fixture phase targets")
         await warm.fill("7"); await cool.fill("4")
@@ -60,6 +60,8 @@ async def main():
         assert saved["name"]=="Fixture phase targets"
         assert all(d["phaseTargets"]=={"version":1,"warmup":7,"cooldown":4} for d in days(saved["blocks"])+days(saved["original"]))
         assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        # The warm-up card is one of Today's optional cards.
+        await page.evaluate("async()=>{const st=await RWDB.get('kv','state');await RWDB.put('kv','state',{...st,settings:{...st.settings,dashboardLayout:{order:[],hidden:[]}}})}"); await page.reload()
         preview=page.locator('details[aria-label="Optional warm-up and cool-down preview"]')
         await preview.locator("summary").click()
         await expect(preview).to_contain_text("Optional planned target: 7 min.")
@@ -179,7 +181,7 @@ async def main():
         await expect(phases.locator("#phaseTarget_warmup")).to_have_value("7")
         await expect(page.locator("#guidedStatus")).to_contain_text("Start with your planned warm-up")
         # Turn automatic guidance off without changing the effort-prompt preference.
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         automatic = page.get_by_label("Start Guided Coach automatically")
         await expect(automatic).to_be_checked() # preserve the previous effective preference
         await automatic.uncheck()
@@ -189,7 +191,7 @@ async def main():
         await expect(page.locator("#guidedStatus")).to_have_count(0)
         # Automatic guidance can be enabled when optional effort prompts are off.
         await page.evaluate("""async()=>{const s=window.__rw.state.S;s.settings.guideEffort=false;await RWDB.put('kv','state',s)}""")
-        await page.goto(BASE+"/#settings")
+        await page.goto(BASE+"/#settings/all")
         await expect(automatic).not_to_be_checked()
         await automatic.check()
         await page.wait_for_function("async()=>{const s=(await RWDB.get('kv','state')).settings;return s.guideAutoStart===true&&s.guideEffort===false}")
@@ -198,7 +200,7 @@ async def main():
         await expect(page.locator("#guidedStatus")).to_contain_text("Start with your planned warm-up")
         await page.get_by_role("button",name="End guidance",exact=True).click()
         await page.wait_for_function("async()=>!!(await RWDB.get('kv','active')).guidanceOff")
-        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideStart").click()
@@ -679,7 +681,7 @@ async def main():
         await page.goto(BASE+"/#train")
         await page.reload()
         voice_checkin=page.get_by_role("button",name="Voice check-in",exact=True)
-        start_guided=page.get_by_role("button",name="Guided Coach",exact=True)
+        start_guided=page.get_by_role("button",name="Guided Coach options",exact=True)
         await expect(voice_checkin.or_(start_guided)).to_be_visible()
         if await start_guided.is_visible():
             await start_guided.click()
