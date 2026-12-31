@@ -1261,6 +1261,21 @@ window.RWLiveCoach = (() => {
         try{current.events.send(JSON.stringify({type:"conversation.item.create",item:{type:"function_call_output",call_id:job.data.call_id,output:JSON.stringify(output)}}));}catch{}
       }
     }
+    function requestProviderResponse(current, validFn) {
+      if (call !== current || !current.events || (current.events.readyState && current.events.readyState !== "open")) return false;
+      if (typeof validFn === "function" && !validFn()) return false;
+      if (current.activeResponseId) {
+        // OpenAI Realtime rejects overlapping response.create calls with
+        // conversation_already_has_active_response. Defer until response.done.
+        current.pendingResponseCreate = typeof validFn === "function" ? validFn : () => call === current;
+        return false;
+      }
+      current.pendingResponseCreate = null;
+      try {
+        current.events.send(JSON.stringify({ type: "response.create" }));
+        return true;
+      } catch { return false; }
+    }
     async function drainChangeTools(current){
       if(deciding||current.actionsDraining)return;
       current.actionsDraining=true;
@@ -1298,7 +1313,7 @@ window.RWLiveCoach = (() => {
           }
         }
         // Ack each tool separately, but let the model give one compact reply.
-        if(response?.valid())current.events.send(JSON.stringify({type:"response.create"}));
+        if(response?.valid())requestProviderResponse(current,response.valid);
       }catch{}finally{
         current.actionsDraining=false;
         const next=current.actionQueue?.peek?.()||current.actionQueue?.[0];
@@ -1717,7 +1732,15 @@ window.RWLiveCoach = (() => {
               try { window.diagRecord?.("voice.no_response", { op: "live-coach.response", outcome: "empty_response", cause: "no_audio_or_tool", class: "confirmed" }); } catch {}
               status.textContent = "Coach didn’t answer that turn. Ask again, or log your set on screen.";
             }
-            if (current.activeResponseId === resp.id) current.activeResponseId = null;
+            if (current.activeResponseId === resp.id || !resp.id) current.activeResponseId = null;
+            current.overlapRecoveryCount = 0;
+            if (!current.activeResponseId && current.pendingResponseCreate) {
+              const pendingCreate = current.pendingResponseCreate;
+              current.pendingResponseCreate = null;
+              if (!current.inputSpeech && !current.awaitingSpeech) {
+                requestProviderResponse(current, pendingCreate);
+              }
+            }
             return;
           }
           if (data.type === "response.function_call_arguments.done") {
@@ -1760,6 +1783,7 @@ window.RWLiveCoach = (() => {
               clearResponseWatchdog(current);
               current.waitForAnswer?.("");
               current.answerTranscript=null;
+              current.pendingResponseCreate=null;
               current.inputTurn=(current.inputTurn||0)+1;
               current.lastInputItem = data.item_id;
               current.inputSpeech = true;
@@ -1868,6 +1892,16 @@ window.RWLiveCoach = (() => {
               // Generation can finish between the local cancel and the server receiving it.
               // This is a harmless acknowledgement race, not a lost session.
               if (data.error?.code === "response_cancel_not_active") break;
+              // Overlapping response.create race (e.g. server VAD or in-flight function-call turn):
+              // keep the live call connected and defer one follow-up response until response.done.
+              if (data.error?.code === "conversation_already_has_active_response") {
+                current.overlapRecoveryCount = (current.overlapRecoveryCount || 0) + 1;
+                if (current.overlapRecoveryCount <= 3 && !current.pendingResponseCreate) {
+                  const turnAtOverlap = current.inputTurn;
+                  current.pendingResponseCreate = () => call === current && current.inputTurn === turnAtOverlap && !current.inputSpeech && !current.awaitingSpeech;
+                }
+                break;
+              }
               current.providerCode=typeof data.error?.code === "string" ? data.error.code.slice(0,40) : "";
               current.stage="provider-error";
               stop("The voice service ended the conversation. Try again.", "provider-error", {providerCode:typeof data.error?.code === "string" ? data.error.code.slice(0, 40) : ""}); break;

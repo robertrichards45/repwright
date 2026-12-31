@@ -15459,7 +15459,7 @@ async function diagWatchCoach(q, run) {
   if (!window.RWDiagnostics || coachBusy) return run();
   const turn = diagCoachTurn = {corr:RWDiagnostics.randomId(12), start:Date.now(), stage:"requested", ended:false};
   const snap = () => [CHAT.length, !!document.getElementById("sheet"), location.hash, document.querySelector(".toast")?.textContent || ""].join("|");
-  const before = snap(), hiddenAtStart = document.hidden;
+  const before = snap(), hiddenAtStart = document.hidden, failBefore = coachFailure?.at || 0;
   const watchdog = setTimeout(() => {
     if (turn.ended || document.hidden) return;
     diagRecord("coach.no_response", {corr:turn.corr, stage:turn.stage, lastStage:turn.stage, op:"text", ms:Date.now() - turn.start, class:turn.stage === "ai-sent" ? "suspected" : "confirmed"});
@@ -15469,7 +15469,8 @@ async function diagWatchCoach(q, run) {
     turn.ended = true; clearTimeout(watchdog);
     const ms = Date.now() - turn.start;
     diagLastCoach = {corr:turn.corr, stage:turn.stage, ms, at:Date.now()};
-    if (snap() !== before) diagRecord("coach.done", {corr:turn.corr, stage:turn.aiMs != null ? "ai-received" : "interpreted", op:"text", ms:turn.aiMs ?? ms, class:"confirmed"});
+    if (coachFailure && (coachFailure.at || 0) !== failBefore) diagRecord("coach.change_failed", {corr:turn.corr, stage:turn.stage, op:"text", ms, outcome:"visible_error", class:"confirmed"});
+    else if (snap() !== before) diagRecord("coach.done", {corr:turn.corr, stage:turn.aiMs != null ? "ai-received" : "interpreted", op:"text", ms:turn.aiMs ?? ms, class:"confirmed"});
     else if (!hiddenAtStart && !document.hidden && route() === "coach") diagRecord("coach.unprocessed", {corr:turn.corr, stage:turn.stage, op:"text", ms, class:"suspected"});
     if (diagCoachTurn === turn) diagCoachTurn = null;
   }
@@ -37032,15 +37033,19 @@ async function coachFromFeedback(q, want) {
 const coachTypedQueue=[];
 async function ask(q,options={}) {
   const before=CHAT.length;
-  try { return await diagWatchCoach(q, () => askUnwatched(q, options)); }
-  catch(error){
-    // A crash in the on-device shortcuts used to lose the message: no answer, no error (found 2026-12-28 with "make me a
-    // brand new 6 week plan…"). The AI answers it instead; without AI the words go back in the box.
-    console.warn("Coach shortcut failed",error?.name||"error",error?.message||"");
-    try{noteIncident("coach.shortcut_failed",{op:"coach.ask",outcome:"error",cause:"code",detail:String(error?.name||"Error").slice(0,40)});}catch{}
-    coachBusy=false;
-    if(cloudCoachUsable()&&CHAT.length===before)return askCloudCoach(q);
-    coachDraftStore(q);if(route()==="coach"){render();toast("Coach couldn’t read that. It’s still in the box; try again.");}
+  try {
+    return await diagWatchCoach(q, async () => {
+      try { return await askUnwatched(q, options); }
+      catch(error){
+        // A crash in the on-device shortcuts used to lose the message: no answer, no error (found 2026-12-28 with "make me a
+        // brand new 6 week plan…"). The AI answers it instead; without AI the words go back in the box.
+        console.warn("Coach shortcut failed",error?.name||"error",error?.message||"");
+        try{noteIncident("coach.shortcut_failed",{op:"coach.ask",outcome:"error",cause:"code",detail:String(error?.name||"Error").slice(0,40)});}catch{}
+        coachBusy=false;
+        if(cloudCoachUsable()&&CHAT.length===before)return await askCloudCoach(q);
+        coachDraftStore(q);if(route()==="coach"){render();toast("Coach couldn’t read that. It’s still in the box; try again.");}
+      }
+    });
   }
   finally {
     if(!coachBusy&&coachTypedQueue.length){const next=coachTypedQueue.shift();setTimeout(()=>{void ask(next.q,next.options);},0);}
