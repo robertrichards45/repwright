@@ -107,8 +107,16 @@
     const t = normalize(text);
     if (!t) return null;
     if (/^(?:can|could|would|will) (?:you|coach)(?: please)? (?:make )?(?:any )?(?:changes?|edits?|adjustments?) (?:to )?(?:my )?/.test(t) ||
-        /^(?:can|could|would|will) (?:you|coach)(?: please)? (?:change|edit|modify|adjust|update|fix|redo|rework|tweak) (?:my|the|this|today's|tomorrow's|yesterday's)\b/.test(t))
-      return {type:"modify", scope:scopeOf(t), general:true};
+        /^(?:can|could|would|will) (?:you|coach)(?: please)? (?:change|edit|modify|adjust|update|fix|redo|rework|tweak) (?:my|the|this|today's|tomorrow's|yesterday's)\b/.test(t)) {
+      // If a general but actionable change request ("tweak my routine"), suggest a modest and safe default possible change
+      // such as adding a set to a compound exercise, switching up the order, or varying reps.
+      // This does not make the change; it generates a structured suggestion to be confirmed by the user.
+      return {type:"modify", scope:scopeOf(t), general:true, suggestedEdit: {
+        kind: "tweak",
+        description: "Try adding 1 set to a main compound exercise, or swapping one accessory exercise for another in your routine.",
+        rationale: "A small tweak such as increasing volume for a core lift or varying accessory work is a safe way to add challenge and address adaptation."
+      }};
+    }
     if (/\bi (?:don't|do not|dont) like (?:this|that|the|my)\b.*\b(?:exercise|movement|lift|machine|one)\b|\bi (?:don't|do not|dont) like (?:this|that) (?:exercise|one)\b/.test(t))
       return {type:"modify", scope:scopeOf(t) || "current", dislike:true};
     if (/\b(?:too easy|too hard|too long|too much|not enough|isn't working|is not working|not recovering|recovery isn't|recovery is not)\b/.test(t) && RECORD_NOUN.test(t))
