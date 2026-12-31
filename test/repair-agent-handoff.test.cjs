@@ -26,7 +26,7 @@ test("hand-off text mentions the right agent and keeps the merge gate", () => {
   assert.equal(repairAgentFor({ owner: "Codex" }), "codex");
   assert.equal(repairAgentFor({ owner: "Dot" }), "claude");
   assert.equal(repairAgentFor({ owner: "Codex", agent: "claude" }), "claude");
-  assert.match(repairAgentHandoff("codex"), /^@codex /);
+  assert.doesNotMatch(repairAgentHandoff("codex"), /@codex/);
   assert.match(repairAgentHandoff("claude"), /^@claude /);
   for (const a of ["codex", "claude"]) {
     assert.match(repairAgentHandoff(a), /regression test/);
@@ -34,12 +34,13 @@ test("hand-off text mentions the right agent and keeps the merge gate", () => {
   }
 });
 
-test("automatic dispatch issues carry the agent hand-off", async () => {
+test("automatic dispatch issues never trigger competing agents", async () => {
   const gh = mockGithub(), clock = 1_760_000_000_000;
   const p = createRepairPipeline(tmp(), { now: () => clock, github: gh });
   const r = await p.reconcileAndDispatch(events(clock - 1000));
-  assert.ok(r.dispatchedCount >= 0);
-  for (const i of gh.issues) assert.match(i.body, /@(claude|codex) please fix this defect/);
+  assert.equal(r.dispatchedCount, 1);
+  assert.equal(gh.dispatches.length, 1);
+  for (const i of gh.issues) assert.doesNotMatch(i.body, /@(claude|codex)/);
 });
 
 test("owner can send a repair to Claude or Codex", async () => {
@@ -50,15 +51,18 @@ test("owner can send a repair to Claude or Codex", async () => {
   assert.ok(job, "a repair job exists");
   const issuesBefore = gh.issues.length;
   const toCodex = await p.manageDevelopmentTask({ jobId: job.id, action: "send_to_agent", agent: "codex" });
-  assert.equal(toCodex.ok, true, toCodex.error);
-  assert.equal(toCodex.state, "repair_dispatched");
-  assert.match(toCodex.message, /Sent .* to Codex/);
-  const handedOff = gh.issues.length > issuesBefore ? gh.issues.at(-1).body : gh.comments.at(-1).body;
-  assert.match(handedOff, /@codex please fix/);
+  assert.equal(toCodex.ok, false);
+  assert.equal(toCodex.code, "agent_unavailable");
+  assert.equal(gh.issues.length, issuesBefore);
+  assert.equal(gh.comments.length, 0);
   const toClaude = await p.manageDevelopmentTask({ jobId: job.id, action: "send_to_agent", agent: "claude" });
   assert.equal(toClaude.ok, true);
+  assert.equal(toClaude.dispatched, false, "a comment does not prove the agent has started");
   assert.match(gh.comments.at(-1).body, /^@claude please fix/);
   assert.equal(p.summary().jobs.find(j => j.id === job.id).agent, "claude");
+  const retry = await p.manageDevelopmentTask({ jobId: job.id, action: "send_to_agent", agent: "claude" });
+  assert.equal(retry.status, 409);
+  assert.equal(gh.comments.length, 1);
   const bad = await p.manageDevelopmentTask({ jobId: job.id, action: "send_to_agent", agent: "someone" });
   assert.equal(bad.ok, false);
   assert.equal(bad.status, 400);
@@ -74,7 +78,7 @@ test("without dispatch the owner is told nothing was sent, not 'Assigned to Code
   const sent = await p.manageDevelopmentTask({ jobId: job.id, action: "send_to_agent", agent: "codex" });
   assert.equal(sent.ok, false);
   assert.equal(sent.status, 409);
-  assert.match(sent.error, /Codex will take this once repair dispatch is connected/);
+  assert.match(sent.error, /Nothing was sent/);
   assert.equal(p.summary().jobs[0].agent, "codex", "the choice is kept for when dispatch connects");
 
   const store = createOwnerAutomationStore(tmp(), { now: () => clock });
@@ -102,10 +106,56 @@ test("Owner Center repairs tab offers Send to Claude / Codex and states the conn
 
 test("Repair alerts say what happened instead of a generic Queued", () => {
   const store = createOwnerAutomationStore(tmp(), { now: () => Date.now() });
-  const say = job => store.buildPrioritySummary({ repairQueue: { mode: "active", jobs: [{ id: "j", priority: "critical", label: "A save to this device failed", owner: "Codex", occurrences: 3, ...job }] } }).alerts.find(a => a.id === "repair:j").action;
-  assert.match(say({ state: "historical_only" }), /older version; the current version has the fix/);
-  assert.match(say({ state: "issue_created", issueNumber: 42 }), /Sent to Codex \(GitHub issue #42\)/);
-  assert.match(say({ state: "pr_opened", prNumber: 7, agent: "claude" }), /Claude opened a fix \(PR #7\)/);
-  assert.match(say({ state: "detected" }), /Not sent yet\. Open Inspect Repairs and tap Send to Codex/);
-  for (const st of ["historical_only", "issue_created", "detected", "monitoring"]) assert.doesNotMatch(say({ state: st }), /^Queued/);
+  const alert = job => store.buildPrioritySummary({ repairQueue: { mode: "active", jobs: [{ id: "j", priority: "critical", label: "A save to this device failed", owner: "Codex", occurrences: 3, ...job }] } }).alerts.find(a => a.id === "repair:j");
+  assert.equal(alert({ state: "historical_only" }), undefined);
+  assert.match(alert({ state: "issue_created", issueNumber: 42 }).action, /agent start not verified/);
+  assert.equal(alert({ state: "pr_opened", prNumber: 7, agent: "claude" }), undefined);
+  assert.match(alert({ state: "detected" }).action, /Not sent yet/);
+  assert.equal(alert({ state: "monitoring" }), undefined);
+  assert.equal(alert({ state: "repair_dispatched", dispatchReceipt: { status: "started" } }), undefined);
+  assert.match(alert({ state: "failed", dispatchReceipt: { status: "failed" } }).action, /Repair failed/);
+});
+
+test("parallel diagnostic, pending and manual submissions keep a single issue and workflow", async () => {
+  const gh = mockGithub(), clock = 1_760_000_000_000, dir = tmp();
+  const p = createRepairPipeline(dir, { now: () => clock, github: gh });
+  await p.reconcileAndDispatch(events(clock - 1000), { autoDispatch: false });
+  const job = p.summary().jobs[0];
+  const report = { jobId: job.id, title: job.label, description: "Reproduced", autonomous: true, confirmed: true };
+  await Promise.all([p.submitDeveloperIssue(report), p.reconcileAndDispatch(events(clock - 1000)), p.dispatchPendingRepairs(), p.submitDeveloperIssue(report), p.manageDevelopmentTask({ jobId: job.id, action: "send_to_agent", agent: "claude" })]);
+  assert.equal(p.summary().jobs.length, 1);
+  assert.equal(gh.issues.length, 1);
+  assert.equal(gh.dispatches.length, 1);
+  assert.equal(gh.comments.length, 0);
+  const restarted = createRepairPipeline(dir, { now: () => clock, github: gh });
+  await restarted.submitDeveloperIssue(report);
+  assert.equal(gh.dispatches.length, 1);
+});
+
+test("ambiguous dispatch stays visible and cannot be retried blindly after restart", async () => {
+  const gh = mockGithub(), clock = 1_760_000_000_000, dir = tmp();
+  gh.dispatchWorkflow = async p => { gh.dispatches.push(p); throw Error("response lost"); };
+  const p = createRepairPipeline(dir, { now: () => clock, github: gh });
+  await p.reconcileAndDispatch(events(clock - 1000));
+  const restarted = createRepairPipeline(dir, { now: () => clock, github: gh });
+  await restarted.reconcileAndDispatch(events(clock - 1000));
+  const job = restarted.summary().jobs[0];
+  assert.equal(job.dispatchRequestPending, true);
+  assert.equal(job.requiresAttention, true);
+  assert.equal(gh.issues.length, 1);
+  assert.equal(gh.dispatches.length, 1);
+});
+
+test("only verified agent execution clears owner action list; failed execution returns", async () => {
+  const gh = mockGithub(), clock = 1_760_000_000_000;
+  const p = createRepairPipeline(tmp(), { now: () => clock, github: gh });
+  await p.reconcileAndDispatch(events(clock - 1000));
+  assert.equal(p.summary().jobs[0].requiresAttention, true);
+  gh.findRepairExecution = async () => ({ runId: 42, started: true, failed: false });
+  await p.reconcileAndDispatch(events(clock - 1000), { autoDispatch: false });
+  assert.equal(p.summary().jobs[0].requiresAttention, false);
+  gh.findRepairExecution = async () => ({ runId: 42, started: true, failed: true });
+  await p.reconcileAndDispatch(events(clock - 1000), { autoDispatch: false });
+  assert.equal(p.summary().jobs[0].requiresAttention, true);
+  assert.equal(p.summary().jobs[0].state, "failed");
 });

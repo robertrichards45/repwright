@@ -319,6 +319,7 @@ test("Conflict prevention, historical version skip, Level-3 gate, escalation cap
       { id: "c1", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur99999", tester: "t1", at: clock - 1000 },
       { id: "c2", code: "coach.false_refusal", feature: "coach", severity: "error", class: "confirmed", env: "web", build: "1.5.1+cur99999", tester: "t2", at: clock - 500 },
     ]);
+    assert.equal(resRetry.dispatchedCount, 0, "exhausted CI failure must not send a duplicate request");
     assert.ok(resRetry.blocked.some(b => b.id === coachJob.id && b.reason === "max_attempts_reached"));
     assert.equal(resRetry.summary.jobs.find(j => j.id === coachJob.id).state, "escalation_required");
 

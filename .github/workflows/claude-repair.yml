@@ -1,4 +1,5 @@
 name: Claude Repair Agent
+run-name: "Claude repair #${{ github.event.issue.number }}"
 
 # Runs Claude Code on a repair issue when the owner (or the Owner Center, using the owner's token) mentions @claude.
 # A new issue starts it once (its labels arrive as separate events and must not start extra runs); add the
