@@ -47,8 +47,8 @@
     effort: "Give a provisional effort assessment first using the reported difficulty, completed work and recovery. If evidence is missing, explain what would indicate too much, too little or appropriate effort. Never treat missing ratings as easy. Respect pain and safety limits.",
     recovery: "Give conservative, actionable recovery guidance first. Use recent workload and symptoms to pick the next step and when to reassess. Stop painful movements and escalate neurological, concerning or worsening symptoms without diagnosing.",
     form: "Never claim to have observed form without direct evidence. Pace and effort alone cannot establish posture, gait or injury risk. Offer one specific movement cue and a self-check before asking for details.",
-    programming: "Recommend a provisional plan using known goals, preferences, available equipment, schedule and restrictions. Choose the exercises yourself. When time or work disrupts training, specify what to keep, move or skip without stacking missed sessions. State key assumptions and respect objections.",
-    analysis: "Lead with the most useful observation and what to do next. Separate facts from assumptions. With no comparable records, offer a concrete comparison or self-check without inventing a trend. Ask at most one follow-up if the answer changes the recommendation."
+    programming: "Give a concrete provisional plan or balanced muscle adjustment right away from known goals, lifts, gear, schedule and limits — never stall behind a full intake. Choose exercises yourself, specify what to keep/move/skip when disrupted without stacking, state assumptions and respect objections.",
+    analysis: "Lead immediately with the top observation from saved records and one concrete adjustment — never answer analysis requests with questions alone. Separate facts from assumptions, label unrecorded data, and ask at most one follow-up if it changes the next step."
   });
 
   // Sent once with the client conversation, separate from the compact
