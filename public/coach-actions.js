@@ -104,20 +104,78 @@
   const ADVICE = /^(?:what|what's|whats|why|how|when|where|who|which|is|are|does|do|did|should|shall|would it|will it)\b|\bshould i\b|\bis it (?:ok|okay|safe|better)\b/;
   const RECORD_NOUN = /\b(?:plan|program|routine|split|schedule|workout|workouts|session|exercise|exercises|set|sets|reps|weight|day|days|week|phase|training)\b/;
   function intent(text) {
+    // If the user's message is a definite modification request, offer guidance on possible next steps in addition to structured intent
+    // This is a structured guide, not freeform advice: it enables UI/coach to show suggestions
+
     const t = normalize(text);
     if (!t) return null;
     if (/^(?:can|could|would|will) (?:you|coach)(?: please)? (?:make )?(?:any )?(?:changes?|edits?|adjustments?) (?:to )?(?:my )?/.test(t) ||
-        /^(?:can|could|would|will) (?:you|coach)(?: please)? (?:change|edit|modify|adjust|update|fix|redo|rework|tweak) (?:my|the|this|today's|tomorrow's|yesterday's)\b/.test(t))
-      return {type:"modify", scope:scopeOf(t), general:true};
-    if (/\bi (?:don't|do not|dont) like (?:this|that|the|my)\b.*\b(?:exercise|movement|lift|machine|one)\b|\bi (?:don't|do not|dont) like (?:this|that) (?:exercise|one)\b/.test(t))
-      return {type:"modify", scope:scopeOf(t) || "current", dislike:true};
-    if (/\b(?:too easy|too hard|too long|too much|not enough|isn't working|is not working|not recovering|recovery isn't|recovery is not)\b/.test(t) && RECORD_NOUN.test(t))
-      return {type:"modify", scope:scopeOf(t), assessment:true};
-    if (/\breview my (?:notes|feedback)\b.*\b(?:adjust|change)|\b(?:adjust|change)\b.*\bbased on my (?:notes|feedback)\b/.test(t))
-      return {type:"modify", scope:scopeOf(t) || "program", feedback:true};
-    if (/\b(?:i want to|i'd like to|i would like to|let's|start) (?:start )?(?:train(?:ing)?|focus(?:ing)?) (?:for|on) /.test(t))
-      return {type:"modify", scope:"program", goal:true};
-    if (/\bi'?m training for\b|\btraining for (?:a|the|my) /.test(t)) return {type:"modify", scope:"program", goal:true};
+        /^(?:can|could|would|will) (?:you|coach)(?: please)? (?:change|edit|modify|adjust|update|fix|redo|rework|tweak) (?:my|the|this|today's|tomorrow's|yesterday's)\b/.test(t)) {
+      return {
+        type: "modify",
+        scope: scopeOf(t),
+        general: true,
+        suggestions: [
+          "Would you like to adjust exercises, sets, reps, rest time, or swap an exercise?",
+          "You can specify exactly what you'd like to change (e.g. 'replace squats with lunges on Monday')."
+        ]
+      };
+    }
+    if (/\bi (?:don't|do not|dont) like (?:this|that|the|my)\b.*\b(?:exercise|movement|lift|machine|one)\b|\bi (?:don't|do not|dont) like (?:this|that) (?:exercise|one)\b/.test(t)) {
+      return {
+        type: "modify",
+        scope: scopeOf(t) || "current",
+        dislike: true,
+        suggestions: [
+          "Would you like to swap this exercise for a different one?",
+          "You can name a preferred replacement (e.g. 'swap machine press for push-ups')."
+        ]
+      };
+    }
+    if (/\b(?:too easy|too hard|too long|too much|not enough|isn't working|is not working|not recovering|recovery isn't|recovery is not)\b/.test(t) && RECORD_NOUN.test(t)) {
+      return {
+        type: "modify",
+        scope: scopeOf(t),
+        assessment: true,
+        suggestions: [
+          "Would you like to adjust the difficulty, the weights, number of sets, or substitute an exercise?",
+          "Specify the element you want to change or ask for advice on program adaptation."
+        ]
+      };
+    }
+    if (/\breview my (?:notes|feedback)\b.*\b(?:adjust|change)|\b(?:adjust|change)\b.*\bbased on my (?:notes|feedback)\b/.test(t)) {
+      return {
+        type: "modify",
+        scope: scopeOf(t) || "program",
+        feedback: true,
+        suggestions: [
+          "Would you like to focus on a specific note or feedback area?",
+          "You can ask to change exercises, increase/decrease challenge, or personalize based on your feedback."
+        ]
+      };
+    }
+    if (/\b(?:i want to|i'd like to|i would like to|let's|start) (?:start )?(?:train(?:ing)?|focus(?:ing)?) (?:for|on) /.test(t)) {
+      return {
+        type: "modify",
+        scope: "program",
+        goal: true,
+        suggestions: [
+          "Would you like to change your main goal (e.g. strength, endurance, hypertrophy, fat loss)?",
+          "You can specify a new goal and your weekly frequency or preferred style."
+        ]
+      };
+    }
+    if (/\bi'?m training for\b|\btraining for (?:a|the|my) /.test(t)) {
+      return {
+        type: "modify",
+        scope: "program",
+        goal: true,
+        suggestions: [
+          "Would you like to update your training plan to better match your event or goal?",
+          "You can specify the target event or period so your plan adapts to your needs."
+        ]
+      };
+    }
     if (CHANGE_VERB.test(t) && RECORD_NOUN.test(t) && !ADVICE.test(t))
       return {type:"modify", scope:scopeOf(t)};
     return null;
