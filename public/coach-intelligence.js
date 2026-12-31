@@ -795,9 +795,19 @@
       findings.push(`Program schedules ${plannedPerWeek} days/wk, but verified 28-day attendance averages ${actualPerWeek} days/wk.`);
       actions.push({ kind: "adjust_frequency", recommendedDays: targetDays, reason: `Consolidate to ${targetDays} high-value days/wk so you consistently hit every muscle group without accumulating missed workouts.` });
     }
-    if (weeklySets.push > 0 && weeklySets.pull > 0 && weeklySets.push / weeklySets.pull >= 1.6) {
+    if (weeklySets.push >= 4 && (weeklySets.pull === 0 || weeklySets.push / weeklySets.pull >= 1.6)) {
       findings.push(`Push-to-pull imbalance: ${weeklySets.push} weekly push sets vs ${weeklySets.pull} pull sets.`);
-      actions.push({ kind: "balance_volume", reason: "Add horizontal/vertical pulling sets to balance shoulder health and posture." });
+      actions.push({ kind: "balance_volume", bucket: "pull", reason: "Add horizontal and vertical pulling sets (e.g. rows, pull-downs, pull-ups, face pulls) to match push volume and support balanced shoulder and back development." });
+    } else if (weeklySets.pull >= 4 && (weeklySets.push === 0 || weeklySets.pull / weeklySets.push >= 1.8)) {
+      findings.push(`Pull-to-push imbalance: ${weeklySets.pull} weekly pull sets vs ${weeklySets.push} push sets.`);
+      actions.push({ kind: "balance_volume", bucket: "push", reason: "Add horizontal or overhead pressing sets to balance pulling volume." });
+    }
+    if (weeklySets.quad >= 4 && (weeklySets.hinge === 0 || weeklySets.quad / weeklySets.hinge >= 1.8)) {
+      findings.push(`Quad-to-hinge imbalance: ${weeklySets.quad} weekly quad sets vs ${weeklySets.hinge} hinge/posterior-chain sets.`);
+      actions.push({ kind: "balance_volume", bucket: "hinge", reason: "Add hip-hinge and posterior-chain sets (e.g. Romanian deadlifts, hip thrusts, leg curls) to balance quad volume and protect knees/hamstrings." });
+    } else if (weeklySets.hinge >= 4 && (weeklySets.quad === 0 || weeklySets.hinge / weeklySets.quad >= 1.8)) {
+      findings.push(`Hinge-to-quad imbalance: ${weeklySets.hinge} weekly hinge sets vs ${weeklySets.quad} quad sets.`);
+      actions.push({ kind: "balance_volume", bucket: "quad", reason: "Add knee-dominant leg work (e.g. squats, split squats, leg press) to balance posterior-chain volume." });
     }
     for (const bucket of ["push", "pull", "quad", "hinge"]) {
       if (weeklySets[bucket] > 22) {
@@ -1246,15 +1256,24 @@
       ? `You missed ${missedThisWeek} session${missedThisWeek === 1 ? "" : "s"} this week — drop the shortest easy run and protect your remaining easy/long spacing rather than cramming back-to-back runs.`
       : "Adaptive work-schedule rule: if work forces you to miss a run, drop the shortest easy run first, never double up two missed runs back-to-back, and keep at least 1 easy or rest day between quality and long runs.";
 
+    const recentRpes = recent14.filter(r => r.rpe != null).map(r => r.rpe);
+    const recentHrs = recent14.filter(r => r.hr != null).map(r => r.hr);
+    const avgRpe = recentRpes.length ? Math.round((recentRpes.reduce((a, b) => a + b, 0) / recentRpes.length) * 10) / 10 : null;
+    const avgHr = recentHrs.length ? Math.round(recentHrs.reduce((a, b) => a + b, 0) / recentHrs.length) : null;
+    const hardRuns = recent14.filter(r => (r.rpe != null && r.rpe >= 8) || (r.rpe == null && r.hr != null && r.hr >= 160)).length;
+    const easyRuns = recent14.filter(r => (r.rpe != null && r.rpe <= 6) || (r.rpe == null && r.hr != null && r.hr <= 145)).length;
+    const allHardIntensity = recent14.length >= 2 && easyRuns === 0 && (hardRuns / recent14.length >= 0.75 || (avgRpe != null && avgRpe >= 8));
+
     const injuryRisks = [];
     if (volumeSpikePct > 20) injuryRisks.push(`14-day running load jumped +${volumeSpikePct}% vs the prior 14 days (>20% increases overuse risk); hold or trim volume 10% this week.`);
+    if (allHardIntensity) injuryRisks.push(`All ${recent14.length} recent runs were high-effort (${avgRpe != null ? `avg RPE ${avgRpe}` : ""}${avgRpe != null && avgHr != null ? ", " : ""}${avgHr != null ? `avg HR ${avgHr} bpm` : ""}) with no easy Zone 2 runs — running every session hard stalls aerobic endurance and raises overuse risk; make ~80% of weekly running conversational Zone 2 (RPE 4–5) and keep at most 1 quality session per week.`);
     if (hasPain) injuryRisks.push(`Recorded pain/soreness watchout (${painFlags[0]?.detail || "recovery check-in pain flag"}) — prioritize recovery and clinician guidance if sharp or persistent.`);
 
     const summary = [
       runs.length
         ? `Analyzed ${runs.length} logged run${runs.length === 1 ? "" : "s"} (${recent14.length} in last 14d: ${recentMi > 0 ? `${recentMi} mi / ` : ""}${recentMin} min${avgPaceMinPerMi ? `, avg ${avgPaceMinPerMi} min/mi` : ""}).`
         : `No logged running sessions found on this device yet (conservative starter ${freq}-day/wk framework; assumptions: ~${baseWeeklyMin} min/wk baseline${runningGoal ? `, goal: ${runningGoal}` : ""}${targetDistance ? `, target: ${targetDistance}` : ""}).`,
-      injuryRisks.length ? `Injury-risk check: ${injuryRisks.join(" ")}` : "No >20% volume spike or pain flags recorded.",
+      injuryRisks.length ? `Injury-risk check: ${injuryRisks.join(" ")}` : "No >20% volume spike, all-hard intensity skew, or pain flags recorded.",
       `Top form cue: ${formCues[0].cue}`,
       `Adaptive ${freq}-day structure (~${baseWeeklyMin} min/wk): ${sessionsTemplate.map(s => `${s.type} (${s.minutes} min)`).join(" · ")}. ${missedSessionRule}`,
     ].join(" ");
@@ -1263,9 +1282,10 @@
       ok: true,
       hasData: runs.length > 0,
       loggedRuns: runs.length,
-      recent14d: { runs: recent14.length, miles: recentMi, minutes: recentMin, avgPaceMinPerMi },
+      recent14d: { runs: recent14.length, miles: recentMi, minutes: recentMin, avgPaceMinPerMi, avgRpe, avgHr, hardRuns, easyRuns },
       prior14d: { runs: prior14.length, miles: priorMi, minutes: priorMin },
       volumeSpikePct,
+      intensityDistribution: { recentRuns: recent14.length, avgRpe, avgHr, hardRuns, easyRuns, allHardIntensity },
       painFlags,
       injuryRisks,
       formCues,

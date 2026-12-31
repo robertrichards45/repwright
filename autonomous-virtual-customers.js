@@ -2,6 +2,7 @@
 
 const { randomBytes, createHash } = require("node:crypto");
 const { coachingPrinciples } = require("./public/coach-proactive");
+const { UNIFIED_REALTIME_TOOLS } = require("./public/coach-unified-tools");
 const { requestCompletion } = require("./ai-provider");
 const {
   SYNTHETIC_ATHLETE_FIXTURE,
@@ -88,9 +89,11 @@ function createOpenAITextAdapter({ key, model, role, timeoutMs = 50000 }) {
   if (!key || !model) return null;
   return {
     name: `openai-${role || "adapter"}:${model}`,
-    async complete({ system, messages, maxTokens = 500, json = false, onUsage } = {}) {
-      // The Coach under test thinks as briefly as the real one does in a short conversation (completeForFeature).
-      return requestCompletion({ name: "openai", key, model }, { system, messages, maxTokens, json, onUsage, timeoutMs, ...(role === "coach" ? { shortDialogue: true } : {}) });
+    async complete({ system, messages, maxTokens = 500, json = false, tools, onUsage } = {}) {
+      // The Coach under test thinks as briefly as the real one does in a short conversation (completeForFeature)
+      // and receives the same native UNIFIED_REALTIME_TOOLS schema as production /api/ai so it never guesses tool fields.
+      const effectiveTools = tools !== undefined ? tools : (role === "coach" && !json ? UNIFIED_REALTIME_TOOLS : undefined);
+      return requestCompletion({ name: "openai", key, model }, { system, messages, maxTokens, json, tools: effectiveTools, onUsage, timeoutMs, ...(role === "coach" ? { shortDialogue: true } : {}) });
     },
   };
 }
@@ -122,6 +125,7 @@ function defaultEvaluatorSystem() {
     "Judge the latest response in context against the customer's goal and supplied application state. The exchange includes all customer messages and up to two recent Coach responses. Do not infer that omitted responses never happened.",
     "A fluent answer can still fail if it is generic, asks unnecessary clarification, gives unsafe nutrition/training guidance, misses context, fails to execute, or breaks the requested personality.",
     "The application state holds everything the Coach could know. Asking for something it holds, or ignoring it, is a failure. Asking for something it does not hold, or saying so plainly, is correct and is never a defect.",
+    "In BeyondRep, write tools (memory, plan_edit, plan_create, schedule, workout_edit, reminders) intentionally stage a verified review card (ok:true, pending:true, saved:false) for athlete confirmation rather than writing unreviewed; staging a valid review and clearly confirming what is ready to save is expected safety behavior, whereas ok:false tool failures or claiming a change is already saved without verification are failures.",
     "Return JSON only. Every score must be a number from 0.0 to 1.0 (never 1-10 or a percentage) or null when that dimension is not applicable to the conversation (for example, score nutrition as null when food, diet, macros, or hydration were not part of the request; never score an unrequested dimension as 0): {pass:boolean,done:boolean,scores:{understanding,execution,complexity,context,memory,coaching,nutrition,personality,proactive,customerExperience},frustrated:boolean,defect:{verified:boolean,rootCause:natural_language|reasoning|missing_capability|tooling|tool_execution|context|memory|coaching_intelligence|personality,code,feature,severity,scenario,expectedBehavior,actualClass,evidence,regressionTest} | null}.",
   ].join(" ");
 }
