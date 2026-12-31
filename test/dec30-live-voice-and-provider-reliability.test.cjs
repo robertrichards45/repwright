@@ -160,7 +160,7 @@ test("requestCompletion retries transient 502, 503, ECONNRESET, and short 429 on
   assert.equal(rNet, "Recovered cleanly.");
   assert.equal(callsNet, 2);
 
-  // Transient 429 (no long Retry-After) -> 200 succeeds on retry
+  // Transient 429 with explicit short Retry-After -> 200 succeeds on retry
   let calls429Short = 0;
   const r429 = await requestCompletion(provider, { system: "s", messages: [{ role: "user", content: "hi" }], maxTokens: 100, retryDelayMs: 0 }, async () => {
     calls429Short++;
@@ -169,6 +169,17 @@ test("requestCompletion retries transient 502, 503, ECONNRESET, and short 429 on
   });
   assert.equal(r429, "Recovered cleanly.");
   assert.equal(calls429Short, 2);
+
+  // Bare 429 (no Retry-After) does NOT retry blindly
+  let calls429Bare = 0;
+  await assert.rejects(
+    requestCompletion(provider, { system: "s", messages: [{ role: "user", content: "hi" }], maxTokens: 100, retryDelayMs: 0 }, async () => {
+      calls429Bare++;
+      return new Response(null, { status: 429 });
+    }),
+    err => err instanceof ProviderError && err.status === 429
+  );
+  assert.equal(calls429Bare, 1, "must not retry a bare 429 without Retry-After");
 
   // Long Retry-After (60s) on 429 does NOT retry
   let calls429Long = 0;

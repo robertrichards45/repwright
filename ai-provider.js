@@ -137,8 +137,8 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       }
       if (response.status === 429) {
         const retryAfterMs = parseRetryAfterMs(response);
-        if (attempt < maxRetries && (retryAfterMs === null || retryAfterMs <= 3000)) {
-          await pause(baseDelay === 0 ? 0 : Math.min(2000, Math.max(baseDelay, retryAfterMs || 0)));
+        if (attempt < maxRetries && retryAfterMs !== null && retryAfterMs <= 3000) {
+          await pause(baseDelay === 0 ? 0 : Math.min(2000, Math.max(baseDelay, retryAfterMs)));
           continue;
         }
         throw new ProviderError("The AI provider is rate-limited or out of quota. Try again later or check your API account.", 429);
