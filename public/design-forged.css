@@ -330,7 +330,9 @@ details>summary.btn:not(:has(svg))::after{right:14px}
 .today-drag-bar{display:flex;align-items:center;gap:8px;min-height:44px;margin:-4px -4px 6px;padding:0 10px;border-radius:10px;background:color-mix(in srgb,var(--acc,#d62828) 12%,transparent);border:1px dashed color-mix(in srgb,var(--acc,#d62828) 45%,var(--line));font-size:calc(13px * var(--ts,1));font-weight:600;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .today-drag-bar>span:first-child{font-size:20px;line-height:1}
 .today-organizing [data-today-card],.today-organizing [data-today-primary]{outline:1px dashed color-mix(in srgb,var(--acc,#d62828) 45%,var(--line));border-radius:14px}
+.today-primary>#workoutReminderHost:empty,.today-primary>#fitnessGoalToday:empty{display:none}
 .today-card-dragging{box-shadow:0 14px 32px rgba(0,0,0,.35)}
+.today-drop-target{outline:2px dashed var(--acc,#d62828)!important;outline-offset:2px;border-radius:14px}
 @media(hover:hover) and (pointer:fine){
   .today-dashboard [data-today-card],.today-dashboard [data-today-primary]{cursor:grab}
   .today-dashboard [data-today-card] button,.today-dashboard [data-today-card] a,.today-dashboard [data-today-primary] button,.today-dashboard [data-today-primary] a{cursor:pointer}

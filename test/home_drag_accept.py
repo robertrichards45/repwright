@@ -1,4 +1,4 @@
-"""Playwright browser acceptance for click-and-drag Home screen organization (mouse + touch)."""
+"""Playwright browser acceptance for unified click-and-drag Home screen organization (1-col touch + 2-col desktop)."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -7,16 +7,17 @@ logic = source[source.index("const TODAY_PRIMARY_CARDS ="):source.index("// Drag
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(args=["--no-sandbox"])
+
+    # 1. Mobile single-column: drag any card across primary/secondary + touch long-press + button guard + rollback
     page = browser.new_page(has_touch=True, viewport={"width": 390, "height": 844})
     page.set_content("""
       <style>
         body{margin:0;padding:12px;font:16px system-ui}
-        .today-primary,.today-secondary{display:grid;gap:12px;margin-bottom:16px}
+        .today-dashboard,.today-primary,.today-secondary{display:grid;gap:12px}
         section{height:80px;padding:10px;border:1px solid #666;border-radius:12px;box-sizing:border-box}
         .today-drag-bar{height:44px;touch-action:none}
       </style>
-      <div class="today-primary"></div>
-      <div class="today-secondary"></div>
+      <div class="today-dashboard"><div class="today-primary"></div><div class="today-secondary"></div></div>
     """)
     page.add_script_tag(content="""
       let S = { settings: { dashboardLayout: { order: ['recovery','reminders','progress'], hidden: ['nutrition','phases'], primaryOrder: ['workout','coach'] } } };
@@ -27,68 +28,97 @@ with sync_playwright() as pw:
     """ + logic + """
       function render() {
         const l = todayLayout();
-        const pRoot = document.querySelector('.today-primary');
-        const sRoot = document.querySelector('.today-secondary');
-        pRoot.innerHTML = l.primaryOrder.map(id => tagTodayCard(id, '<section><b>'+id+'</b> <button type="button" onclick="clicked++">Open</button></section>', 'data-today-primary', id)).join('');
-        sRoot.innerHTML = l.order.filter(id => !l.hidden.includes(id) && ['recovery','reminders','progress'].includes(id))
-          .map(id => tagTodayCard(id, '<section><b>'+id+'</b> <button type="button" onclick="clicked++">Action</button></section>', 'data-today-card', id)).join('');
-        bindHomeCardDrag(pRoot, { selector: '[data-today-primary]', attr: 'todayPrimary', gripSelector: '[data-home-grip]', gripOnly: false, getKeys: () => todayLayout().primaryOrder, commit: next => saveDraggedTodayLayout('primary', next) });
-        bindHomeCardDrag(sRoot, { selector: '[data-today-card]', attr: 'todayCard', gripSelector: '[data-home-grip]', gripOnly: false, getKeys: () => todayLayout().order, commit: next => saveDraggedTodayLayout('secondary', next) });
+        const visible = l.allOrder.filter(id => ['workout','coach','steps','recovery','progress'].includes(id));
+        const dash = document.querySelector('.today-dashboard');
+        const pRoot = dash.querySelector('.today-primary');
+        const sRoot = dash.querySelector('.today-secondary');
+        pRoot.innerHTML = visible.slice(0, 2).map(id => tagTodayCard(id, '<section><b>'+id+'</b> <button type="button" onclick="clicked++">Open</button></section>', 'data-today-card', id)).join('');
+        sRoot.innerHTML = visible.slice(2).map(id => tagTodayCard(id, '<section><b>'+id+'</b> <button type="button" onclick="clicked++">Action</button></section>', 'data-today-card', id)).join('');
+        bindHomeCardDrag(dash, { selector: '[data-today-card]', attr: 'todayCard', gripSelector: '[data-home-grip]', gripOnly: false, getKeys: () => todayLayout().allOrder, commit: next => saveDraggedTodayLayout('all', next) });
       }
       render();
     """)
 
-    # 1. Mouse click-and-drag Coach above Workout in primary cards
-    coach_box = page.locator('[data-today-primary="coach"]').bounding_box()
-    workout_box = page.locator('[data-today-primary="workout"]').bounding_box()
-    page.mouse.move(coach_box["x"] + coach_box["width"] - 20, coach_box["y"] + coach_box["height"] / 2)
-    page.mouse.down()
-    page.mouse.move(workout_box["x"] + workout_box["width"] - 20, workout_box["y"] + 10, steps=10)
-    page.mouse.up()
-    assert page.evaluate("todayLayout().primaryOrder") == ["coach", "workout"]
-    assert page.evaluate("saves === 1")
-
-    # 2. Mouse click-and-drag Progress above Recovery in secondary cards
+    # Drag Progress (from secondary) all the way above Workout (in primary)
     prog_box = page.locator('[data-today-card="progress"]').bounding_box()
-    rec_box = page.locator('[data-today-card="recovery"]').bounding_box()
+    work_box = page.locator('[data-today-card="workout"]').bounding_box()
     page.mouse.move(prog_box["x"] + prog_box["width"] - 20, prog_box["y"] + prog_box["height"] / 2)
     page.mouse.down()
-    page.mouse.move(rec_box["x"] + rec_box["width"] - 20, rec_box["y"] + 10, steps=10)
+    page.mouse.move(work_box["x"] + work_box["width"] - 20, work_box["y"] + 10, steps=12)
     page.mouse.up()
-    assert page.evaluate("todayLayout().order.slice(0, 3)") == ["progress", "recovery", "reminders"]
-    assert page.evaluate("saves === 2")
+    order_after = page.evaluate("todayLayout().allOrder.filter(id => ['workout','coach','steps','recovery','progress'].includes(id))")
+    assert order_after[0] == "progress" and order_after[1] == "workout", order_after
+    assert page.evaluate("saves === 1")
 
-    # 3. Clicking a button inside a Home card still clicks cleanly without dragging
+    # Clicking a button inside a Home card still clicks cleanly without dragging
     page.locator('[data-today-card="progress"] button').click()
-    assert page.evaluate("clicked === 1 && saves === 2")
+    assert page.evaluate("clicked === 1 && saves === 1")
 
-    # 4. Touch long-press drag moves Reminders to the top
+    # Touch long-press drag moves Steps above Progress
     session = page.context.new_cdp_session(page)
-    rem_box = page.locator('[data-today-card="reminders"]').bounding_box()
+    steps_box = page.locator('[data-today-card="steps"]').bounding_box()
     top_box = page.locator('[data-today-card="progress"]').bounding_box()
-    tx = rem_box["x"] + rem_box["width"] - 20
+    tx = steps_box["x"] + steps_box["width"] - 20
     def touch(event, y):
         session.send("Input.dispatchTouchEvent", dict(
             type=event,
             touchPoints=[] if event in ("touchEnd", "touchCancel") else [dict(x=tx, y=y)]
         ))
-    touch("touchStart", rem_box["y"] + rem_box["height"] / 2)
+    touch("touchStart", steps_box["y"] + steps_box["height"] / 2)
     page.wait_for_timeout(410)
     touch("touchMove", top_box["y"] + 10)
     touch("touchEnd", top_box["y"] + 10)
     page.wait_for_timeout(80)
-    assert page.evaluate("todayLayout().order.slice(0, 3)") == ["reminders", "progress", "recovery"]
-    assert page.evaluate("saves === 3")
+    order_touch = page.evaluate("todayLayout().allOrder.filter(id => ['workout','coach','steps','recovery','progress'].includes(id))")
+    assert order_touch[0] == "steps", order_touch
+    assert page.evaluate("saves === 2")
 
-    # 5. Failed save rolls back order cleanly
+    # Save failure rolls back cleanly
     page.evaluate("fail = true")
     rec_box = page.locator('[data-today-card="recovery"]').bounding_box()
-    top_box = page.locator('[data-today-card="reminders"]').bounding_box()
+    top_box = page.locator('[data-today-card="steps"]').bounding_box()
     page.mouse.move(rec_box["x"] + rec_box["width"] - 20, rec_box["y"] + rec_box["height"] / 2)
     page.mouse.down()
     page.mouse.move(top_box["x"] + top_box["width"] - 20, top_box["y"] + 10, steps=10)
     page.mouse.up()
-    assert page.evaluate("todayLayout().order.slice(0, 3)") == ["reminders", "progress", "recovery"]
-    assert page.evaluate("saves === 3")
+    assert page.evaluate("todayLayout().allOrder.filter(id => ['workout','coach','steps','recovery','progress'].includes(id))") == order_touch
+    assert page.evaluate("saves === 2")
+
+    # 2. Desktop 2-column grid: drag card diagonally from right column to top of left column
+    desktop = browser.new_page(viewport={"width": 1100, "height": 800})
+    desktop.set_content("""
+      <style>
+        body{margin:0;padding:16px;font:16px system-ui}
+        .today-dashboard{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+        .today-primary,.today-secondary{display:grid;gap:12px}
+        section{height:100px;padding:10px;border:1px solid #666;border-radius:12px;box-sizing:border-box}
+      </style>
+      <div class="today-dashboard"><div class="today-primary"></div><div class="today-secondary"></div></div>
+    """)
+    desktop.add_script_tag(content="""
+      let S = { settings: {} }, saves = 0;
+      const esc = v => String(v ?? ''), warnSave = () => {};
+      async function saveState() { saves++; }
+    """ + logic + """
+      function render() {
+        const l = todayLayout();
+        const visible = l.allOrder.filter(id => ['workout','coach','steps','progress'].includes(id));
+        const dash = document.querySelector('.today-dashboard');
+        dash.querySelector('.today-primary').innerHTML = visible.slice(0, 2).map(id => tagTodayCard(id, '<section>'+id+'</section>', 'data-today-card', id)).join('');
+        dash.querySelector('.today-secondary').innerHTML = visible.slice(2).map(id => tagTodayCard(id, '<section>'+id+'</section>', 'data-today-card', id)).join('');
+        bindHomeCardDrag(dash, { selector: '[data-today-card]', attr: 'todayCard', gripSelector: '[data-home-grip]', gripOnly: false, getKeys: () => todayLayout().allOrder, commit: next => saveDraggedTodayLayout('all', next) });
+      }
+      render();
+    """)
+    right_box = desktop.locator('[data-today-card="progress"]').bounding_box()
+    left_box = desktop.locator('[data-today-card="workout"]').bounding_box()
+    assert right_box["x"] > left_box["x"] + 200
+    desktop.mouse.move(right_box["x"] + right_box["width"] / 2, right_box["y"] + right_box["height"] / 2)
+    desktop.mouse.down()
+    desktop.mouse.move(left_box["x"] + left_box["width"] / 2, left_box["y"] + left_box["height"] / 2, steps=12)
+    desktop.mouse.up()
+    desktop_order = desktop.evaluate("todayLayout().allOrder.filter(id => ['workout','coach','steps','progress'].includes(id))")
+    assert desktop_order[0] == "progress" and desktop_order[1] == "workout", desktop_order
+    assert desktop.evaluate("saves === 1")
 
     browser.close()

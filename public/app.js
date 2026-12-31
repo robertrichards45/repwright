@@ -3120,10 +3120,25 @@ const TODAY_DEFAULT_CARDS = Object.freeze([
   ["phases", "Planned workout phases"],
   ["progress", "Training this week"],
 ]);
+const TODAY_ALL_CARDS = Object.freeze([
+  ["resume", "Saved workout"],
+  ["workout", "Today's workout"],
+  ["missed", "Missed workout"],
+  ["setup", "Setup checklist"],
+  ["coach", "Coach"],
+  ["event", "Upcoming event"],
+  ["update", "App update"],
+  ["steps", "Apple Health steps"],
+  ...TODAY_DEFAULT_CARDS,
+  ["release", "What's new"],
+  ["music", "Workout music"],
+]);
+const TODAY_PRIMARY_DEFAULT_SET = new Set(["resume", "workout", "missed", "setup", "coach", "event", "update"]);
 let todayOrganizeMode = false;
 function todayLayout() {
   const defaults = TODAY_DEFAULT_CARDS.map(([id]) => id);
   const primaryDefaults = TODAY_PRIMARY_CARDS.map(([id]) => id);
+  const allDefaults = TODAY_ALL_CARDS.map(([id]) => id);
   const saved = S.settings?.dashboardLayout;
   const order = Array.isArray(saved?.order)
     ? [...new Set(saved.order.filter(id => defaults.includes(id)))].concat(defaults.filter(id => !saved.order.includes(id)))
@@ -3133,7 +3148,11 @@ function todayLayout() {
   const primaryOrder = Array.isArray(saved?.primaryOrder)
     ? [...new Set(saved.primaryOrder.filter(id => primaryDefaults.includes(id)))].concat(primaryDefaults.filter(id => !saved.primaryOrder.includes(id)))
     : primaryDefaults.slice();
-  return { order, hidden, primaryOrder };
+  const derivedAll = ["resume", primaryOrder[0], "missed", "setup", primaryOrder[1], "event", "update", "steps", ...order, "release", "music"];
+  const allOrder = Array.isArray(saved?.allOrder)
+    ? [...new Set(saved.allOrder.filter(id => allDefaults.includes(id)))].concat(derivedAll.filter(id => !saved.allOrder.includes(id)))
+    : derivedAll;
+  return { order, hidden, primaryOrder, allOrder };
 }
 function mergeVisibleTodayOrder(fullOrder, visibleOrder) {
   const visSet = new Set(visibleOrder);
@@ -3172,7 +3191,11 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
     if (!d.active) return;
     suppressUntil = performance.now() + 400;
     if (d.el.hasPointerCapture?.(d.id)) d.el.releasePointerCapture(d.id);
-    d.rows.forEach((row, i) => { row.style.cssText = d.styles[i]; row.classList?.remove("today-card-dragging"); });
+    d.rows.forEach((row, i) => {
+      row.style.cssText = d.styles[i];
+      row.classList?.remove("today-card-dragging");
+      row.classList?.remove("today-drop-target");
+    });
     if (!save || !root.isConnected || !d.el.isConnected || d.from === d.to) return;
     const keys = d.keys.slice();
     keys.splice(d.to, 0, keys.splice(d.from, 1)[0]);
@@ -3198,14 +3221,16 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
     const from = rows.indexOf(el);
     if (from < 0 || rows.length < 2) return;
     const keys = rows.map(r => r.dataset[attr]);
+    const boxes = rows.map(row => row.getBoundingClientRect());
+    const singleCol = boxes.every(b => Math.abs(b.left - boxes[0].left) < 40);
     const d = drag = { el, rows, keys, from, to: from, id: e.pointerId, x: e.clientX, y: e.clientY,
-      styles: rows.map(row => row.style.cssText), boxes: rows.map(row => row.getBoundingClientRect()) };
+      styles: rows.map(row => row.style.cssText), boxes, singleCol };
     d.activate = () => {
       if (!el.isConnected || drag !== d) return finish(false);
       d.active = true;
       el.setPointerCapture?.(d.id);
       el.classList?.add("today-card-dragging");
-      Object.assign(el.style, { position: "relative", zIndex: "6", opacity: "0.9", outline: "2px solid currentColor", borderRadius: "14px", cursor: "grabbing", touchAction: "none" });
+      Object.assign(el.style, { position: "relative", zIndex: "20", opacity: "0.9", outline: "2px solid currentColor", borderRadius: "14px", cursor: "grabbing", touchAction: "none" });
       if (e.pointerType !== "mouse" && typeof haptic === "function") try { haptic("selection"); } catch {}
     };
     if (e.pointerType !== "mouse" && !onGrip) d.timer = setTimeout(d.activate, 350);
@@ -3213,21 +3238,32 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
   root.addEventListener("pointermove", e => {
     const d = drag;
     if (!d || e.pointerId !== d.id) return;
-    const delta = e.clientY - d.y;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (!d.active) {
-      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 7) return;
+      if (Math.hypot(dx, dy) < 7) return;
       if (d.timer) return finish(false);
       d.activate();
     }
-    const centers = d.boxes.map(b => b.top + b.height / 2);
-    const pos = Math.max(centers[0], Math.min(centers.at(-1), centers[d.from] + delta));
-    d.to = centers.reduce((best, c, i) => Math.abs(c - pos) < Math.abs(centers[best] - pos) ? i : best, 0);
-    const order = d.rows.slice();
-    order.splice(d.to, 0, order.splice(d.from, 1)[0]);
-    d.rows.forEach((row, i) => {
-      const offset = (row === d.el ? pos : centers[order.indexOf(row)]) - centers[i];
-      row.style.transform = `translateY(${offset}px)`;
-    });
+    if (d.singleCol) {
+      const centers = d.boxes.map(b => b.top + b.height / 2);
+      const pos = Math.max(centers[0], Math.min(centers.at(-1), centers[d.from] + dy));
+      d.to = centers.reduce((best, c, i) => Math.abs(c - pos) < Math.abs(centers[best] - pos) ? i : best, 0);
+      const order = d.rows.slice();
+      order.splice(d.to, 0, order.splice(d.from, 1)[0]);
+      d.rows.forEach((row, i) => {
+        const offset = (row === d.el ? pos : centers[order.indexOf(row)]) - centers[i];
+        row.style.transform = `translateY(${offset}px)`;
+      });
+    } else {
+      const px = d.boxes[d.from].left + d.boxes[d.from].width / 2 + dx;
+      const py = d.boxes[d.from].top + d.boxes[d.from].height / 2 + dy;
+      const dist = b => Math.hypot((b.left + b.width / 2) - px, (b.top + b.height / 2) - py);
+      d.to = d.boxes.reduce((best, b, i) => dist(b) < dist(d.boxes[best]) ? i : best, 0);
+      d.el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      d.rows.forEach((row, i) => {
+        row.classList?.toggle("today-drop-target", i === d.to && row !== d.el);
+      });
+    }
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) root.addEventListener(type, e => {
     if (drag?.id === e.pointerId) finish(type === "pointerup");
@@ -3236,12 +3272,21 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
 async function saveDraggedTodayLayout(kind, nextVisibleOrder) {
   const before = S.settings.dashboardLayout ? JSON.parse(JSON.stringify(S.settings.dashboardLayout)) : undefined;
   const cur = todayLayout();
-  if (kind === "primary") {
+  const defaults = TODAY_DEFAULT_CARDS.map(([id]) => id);
+  const primaryDefaults = TODAY_PRIMARY_CARDS.map(([id]) => id);
+  if (kind === "all") {
+    const allOrder = mergeVisibleTodayOrder(cur.allOrder, nextVisibleOrder);
+    const order = allOrder.filter(id => defaults.includes(id));
+    const primaryOrder = allOrder.filter(id => primaryDefaults.includes(id));
+    S.settings.dashboardLayout = { order, hidden: cur.hidden, primaryOrder, allOrder };
+  } else if (kind === "primary") {
     const primaryOrder = mergeVisibleTodayOrder(cur.primaryOrder, nextVisibleOrder);
-    S.settings.dashboardLayout = { order: cur.order, hidden: cur.hidden, primaryOrder };
+    const allOrder = mergeVisibleTodayOrder(cur.allOrder, primaryOrder);
+    S.settings.dashboardLayout = { order: cur.order, hidden: cur.hidden, primaryOrder, allOrder };
   } else {
     const order = mergeVisibleTodayOrder(cur.order, nextVisibleOrder);
-    S.settings.dashboardLayout = { order, hidden: cur.hidden, primaryOrder: cur.primaryOrder };
+    const allOrder = mergeVisibleTodayOrder(cur.allOrder, order);
+    S.settings.dashboardLayout = { order, hidden: cur.hidden, primaryOrder: cur.primaryOrder, allOrder };
   }
   try { await saveState(true); }
   catch (error) {
@@ -3433,7 +3478,7 @@ function openDashboardCustomizer() {
       if (j >= 0 && j < cur.primaryOrder.length) {
         const next = cur.primaryOrder.slice();
         [next[i], next[j]] = [next[j], next[i]];
-        S.settings.dashboardLayout = { order: cur.order, hidden: cur.hidden, primaryOrder: next };
+        S.settings.dashboardLayout = { order: cur.order, hidden: cur.hidden, primaryOrder: next, allOrder: mergeVisibleTodayOrder(cur.allOrder, next) };
         void saveState();
         draw();
         render();
@@ -3449,7 +3494,7 @@ function openDashboardCustomizer() {
       if (j >= 0 && j < cur.order.length) {
         const next = cur.order.slice();
         [next[i], next[j]] = [next[j], next[i]];
-        S.settings.dashboardLayout = { order: next, hidden: cur.hidden, primaryOrder: cur.primaryOrder };
+        S.settings.dashboardLayout = { order: next, hidden: cur.hidden, primaryOrder: cur.primaryOrder, allOrder: mergeVisibleTodayOrder(cur.allOrder, next) };
         void saveState();
         draw();
         render();
@@ -3546,82 +3591,92 @@ VIEWS.today = () => {
       <div class="fp-work-acts"><button class="fp-act" data-act="todayWorkout">Workout for today</button>${SESS[0] ? `<button class="fp-act" data-act="repeat" data-id="${esc(SESS[0].id)}">Repeat last workout</button>` : ""}<a class="fp-act" href="#build">${p ? "New plan" : "Build a plan"}</a>${p ? '<a class="fp-act" href="#plan">View plans</a>' : ""}</div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
-  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
-    ${renderOwnerLaunchBanner()}${mywResumeCard()}${dash}
-    <div class="today-primary">${imp}${setupChecklistHtml}<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}>
-      <button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button>
-      <span class="small mute">${micTxt}</span>
-    </section>${eventTodayCard()}${nativeUpdateCard()}</div>
-    <div class="today-secondary">
-      <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
-      ${S.settings.bodyOn ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
-      ${healthSteps.card()}${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>
-      ${releaseNoticeCard()}
-      <button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button>
-    </div></div>`;
+  const layout = todayLayout();
+  const allLabels = Object.fromEntries(TODAY_ALL_CARDS);
+  const organizeBanner = todayOrganizeMode
+    ? `<div class="card row today-organize-bar" role="status"><span class="small grow">Drag any card anywhere on Home to organize.</span><button type="button" class="btn sm ghost" data-act="customizeToday">Show/hide</button><button type="button" class="btn sm pri" data-act="toggleOrganizeToday">Done</button></div>`
+    : "";
+  const splitCards = (cardMap, useDefaultHidden = true) => {
+    const hiddenSet = new Set(useDefaultHidden ? layout.hidden : (Array.isArray(S.settings?.dashboardLayout?.hidden) ? layout.hidden : []));
+    const items = layout.allOrder
+      .filter(id => cardMap[id] && !hiddenSet.has(id))
+      .map(id => ({ id, html: tagTodayCard(id, cardMap[id], "data-today-card", allLabels[id] || id) }));
+    const nonEmptyCount = list => list.filter(x => !/^\s*<[a-z0-9-]+[^>]*>\s*<\/[a-z0-9-]+>\s*$/i.test(cardMap[x.id])).length;
+    const targetPrimary = Math.max(1, nonEmptyCount(items.filter(x => TODAY_PRIMARY_DEFAULT_SET.has(x.id))));
+    const primary = [], secondary = [];
+    let pCount = 0;
+    for (const item of items) {
+      const isEmptyHost = /^\s*<[a-z0-9-]+[^>]*>\s*<\/[a-z0-9-]+>\s*$/i.test(cardMap[item.id]);
+      if (!isEmptyHost && pCount < targetPrimary) { primary.push(item.html); pCount++; }
+      else secondary.push(item.html);
+    }
+    return { primary: primary.join(""), secondary: secondary.join("") };
+  };
+  if (imp && !SESS.length && !ACTIVE && !S.pause) {
+    const firstCards = {
+      resume: mywResumeCard(),
+      workout: imp,
+      setup: setupChecklistHtml,
+      coach: `<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><span class="small mute">${micTxt}</span></section>`,
+      event: eventTodayCard(),
+      update: nativeUpdateCard(),
+      reminders: `<div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>`,
+      body: S.settings.bodyOn ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : "",
+      steps: healthSteps.card(),
+      nutrition: todayNutritionShortcut(),
+      goals: '<div id="fitnessGoalToday"></div>',
+      release: releaseNoticeCard(),
+    };
+    const { primary, secondary } = splitCards(firstCards, false);
+    return `<div class="today-dashboard${todayOrganizeMode ? " today-organizing" : ""}">
+    ${renderOwnerLaunchBanner()}${dash}${organizeBanner}
+    <div class="today-primary">${primary}</div>
+    <div class="today-secondary">${secondary}<button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button></div>
+    <div class="row today-foot"><button class="fp-link" data-act="toggleOrganizeToday">${todayOrganizeMode ? "Done organizing" : "Organize Home"}</button><span class="small mute" aria-hidden="true">·</span><button class="fp-link" data-act="customizeToday">Customize Today</button></div></div>`;
+  }
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
     ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});const pro=window.RWCoachIntelligence?.evaluateProactiveCoaching?.({units:S.settings.units,program:p,sessions:SESS,foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{},targets:typeof setTargets==="function"?setTargets():{},waterState:typeof WATER!=="undefined"?WATER:null,missedWorkouts:missed||[],recommendations:Array.isArray(S?.coachDecisions)?S.coachDecisions:[],todayYmd:ymd(),now:+now});const brief=b.readiness?.level!=="ready"||b.missedPlan?.hasMissed?b.summary:pro?.topOpportunity?.message||b.summary;return `<a class="today-coach-line" href="#coachcenter" aria-label="Coach insights: ${esc(brief)}"><span>${esc(brief)}</span>${ic("chev",16)}</a>`;})():""}
   </section>`;
-  const layout = todayLayout();
-  const primaryLabels = Object.fromEntries(TODAY_PRIMARY_CARDS);
-  const secondaryLabels = Object.fromEntries(TODAY_DEFAULT_CARDS);
-  const primaryCards = {
-    workout: tagTodayCard("workout", imp && !ACTIVE && !S.pause ? imp : work, "data-today-primary", primaryLabels.workout),
-    coach: tagTodayCard("coach", coach, "data-today-primary", primaryLabels.coach),
+  const allCards = {
+    resume: mywResumeCard(),
+    workout: imp && !ACTIVE && !S.pause ? imp : work,
+    missed: ACTIVE ? "" : missedHtml,
+    setup: setupChecklistHtml,
+    coach,
+    event: eventTodayCard(),
+    update: nativeUpdateCard(),
+    steps: healthSteps.card(),
+    recovery: !ACTIVE ? recoveryCheckCard() : "",
+    travel: !ACTIVE ? travelCard() : "",
+    reminders: `<div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>`,
+    body: S.settings.bodyOn && !ACTIVE ? RWBody.renderReminderCard(bodyReminder, ymd(), S.body) : "",
+    nutrition: todayNutritionShortcut(),
+    goals: ACTIVE ? "" : '<div id="fitnessGoalToday"></div>',
+    phases: !ACTIVE && !S.pause && ns && window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns, trainingProfile().limits || [], workoutCategory(ns) || 'general', id => plannedPhaseActivityFits(id), plannedPhasePreview(ns, nx)) : "",
+    progress,
+    release: releaseNoticeCard(),
   };
-  const organizeBanner = todayOrganizeMode
-    ? `<div class="card row today-organize-bar" role="status"><span class="small grow">Drag cards up or down to organize Home.</span><button type="button" class="btn sm ghost" data-act="customizeToday">Show/hide</button><button type="button" class="btn sm pri" data-act="toggleOrganizeToday">Done</button></div>`
-    : "";
-  return `<div class="today-dashboard${todayOrganizeMode ? " today-organizing" : ""}">${renderOwnerLaunchBanner()}${mywResumeCard()}${dash}${organizeBanner}
-  <div class="today-primary">
-    ${layout.primaryOrder.map(id => primaryCards[id] || "").join("")}
-    ${ACTIVE ? "" : missedHtml}
-    ${setupChecklistHtml}
-    ${eventTodayCard()}${nativeUpdateCard()}
-  </div>
-  <div class="today-secondary">
-    ${healthSteps.card()}
-    ${(() => {
-      const cards = {
-        recovery: !ACTIVE ? recoveryCheckCard() : "",
-        travel: !ACTIVE ? travelCard() : "",
-        reminders: `<div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>`,
-        body: S.settings.bodyOn && !ACTIVE ? RWBody.renderReminderCard(bodyReminder, ymd(), S.body) : "",
-        nutrition: todayNutritionShortcut(),
-        goals: ACTIVE ? "" : '<div id="fitnessGoalToday"></div>',
-        phases: !ACTIVE && !S.pause && ns && window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns, trainingProfile().limits || [], workoutCategory(ns) || 'general', id => plannedPhaseActivityFits(id), plannedPhasePreview(ns, nx)) : "",
-        progress,
-      };
-      return layout.order.filter(id => !layout.hidden.includes(id)).map(id => tagTodayCard(id, cards[id] || "", "data-today-card", secondaryLabels[id] || id)).join("");
-    })()}
-  </div>
+  const { primary, secondary } = splitCards(allCards);
+  return `<div class="today-dashboard${todayOrganizeMode ? " today-organizing" : ""}">${renderOwnerLaunchBanner()}${dash}${organizeBanner}
+  <div class="today-primary">${primary}</div>
+  <div class="today-secondary">${secondary}</div>
 
   <div class="row today-foot"><button class="fp-link" data-act="toggleOrganizeToday">${todayOrganizeMode ? "Done organizing" : "Organize Home"}</button><span class="small mute" aria-hidden="true">·</span><button class="fp-link" data-act="customizeToday">Customize Today</button></div>
   ${p && !ACTIVE && p.revisions && p.revisions.length ? `<p class="fp-foot"><a href="#revisions" style="color:inherit">Last plan edit: ${esc(p.revisions[0].label)}.</a></p>` : ""}
-  ${releaseNoticeCard()}
   ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}</div>`;
 };
 
 VIEWS.today.after=()=>{
-  const primaryRoot = $(".today-primary");
-  const secondaryRoot = $(".today-secondary");
-  if (primaryRoot) bindHomeCardDrag(primaryRoot, {
-    selector: "[data-today-primary]",
-    attr: "todayPrimary",
-    gripSelector: "[data-home-grip]",
-    gripOnly: false,
-    getKeys: () => todayLayout().primaryOrder,
-    commit: next => saveDraggedTodayLayout("primary", next),
-  });
-  if (secondaryRoot) bindHomeCardDrag(secondaryRoot, {
+  const dashRoot = $(".today-dashboard");
+  if (dashRoot) bindHomeCardDrag(dashRoot, {
     selector: "[data-today-card]",
     attr: "todayCard",
     gripSelector: "[data-home-grip]",
     gripOnly: false,
-    getKeys: () => todayLayout().order,
-    commit: next => saveDraggedTodayLayout("secondary", next),
+    getKeys: () => todayLayout().allOrder,
+    commit: next => saveDraggedTodayLayout("all", next),
   });
   const host=$("#fitnessGoalToday"),module=window.RWFitnessTests;
   if(!host||!module?.upcomingTodayGoal)return;

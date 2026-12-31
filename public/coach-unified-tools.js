@@ -164,7 +164,7 @@
     fuelHidden: { type: "subset", label: "Hidden nutrition cards", values: ["rings", "extras", "water", "week", "recent"] },
     fuelNutrients: { type: "subset", label: "Nutrients tracked on the Nutrition screen", values: ["fiber", "sugar", "sodium", "potassium", "satFat", "cholesterol", "calcium", "iron", "magnesium", "zinc", "vitaminC", "vitaminD"] },
     tabs: { type: "tabs", label: "Bottom tabs", max: 4, values: ["train", "workouts", "plan", "build", "library", "history", "event", "fitnesstests", "coach", "coachcenter", "coachmemory", "fuel", "body", "photos", "recovery", "progress", "verdict", "checkin", "review", "tools", "scan", "learn", "profile", "settings"] },
-    dashboardLayout: { type: "dashboard", label: "Today screen cards", values: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"], primaryValues: ["workout", "coach"] },
+    dashboardLayout: { type: "dashboard", label: "Today screen cards", values: ["recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress"], primaryValues: ["workout", "coach"], allValues: ["resume", "workout", "missed", "setup", "coach", "event", "update", "steps", "recovery", "travel", "reminders", "body", "nutrition", "goals", "phases", "progress", "release", "music"] },
   };
   // Validates one value against the schema; returns {ok, value} with the normalized value or {ok:false, error}.
   const nutritionCore=()=>typeof window!=="undefined"?window.RWNutrition:typeof module==="object"&&module.exports?require("./nutrition-core.js"):null;
@@ -224,6 +224,11 @@
         const pv = spec.primaryValues || ["workout", "coach"];
         if (!Array.isArray(v.primaryOrder) || v.primaryOrder.some(x => !pv.includes(x))) return { ok: false, error: `${spec.label}: top cards are ${pv.join(", ")}.` };
         out.primaryOrder = [...new Set([...v.primaryOrder, ...pv])];
+      }
+      if (v?.allOrder !== undefined) {
+        const av = spec.allValues || [...(spec.primaryValues || ["workout", "coach"]), ...spec.values];
+        if (!Array.isArray(v.allOrder) || v.allOrder.some(x => !av.includes(x))) return { ok: false, error: `${spec.label}: Home cards are ${av.join(", ")}.` };
+        out.allOrder = [...new Set([...v.allOrder, ...av])];
       }
       return { ok: true, value: out };
     }

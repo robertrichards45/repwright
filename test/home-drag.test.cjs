@@ -216,3 +216,69 @@ test("long-press drag prevents native touchmove scrolling only once active, and 
   assert.match(custSrc, /data-dash-grip\s+data-no-swipe/);
 });
 
+test("unified 2D Home drag lets any card (including steps and progress) move across primary and secondary columns", async () => {
+  const h = createHarness();
+  const handlers = {};
+  const makeCard = (key, left, top) => {
+    const classes = new Set();
+    return {
+      style: { cssText: "" },
+      isConnected: true,
+      dataset: { todayCard: key },
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+        has: c => classes.has(c),
+      },
+      closest(sel) { return sel === "[data-today-card]" ? this : null; },
+      getBoundingClientRect: () => ({ left, top, width: 340, height: 120 }),
+      setPointerCapture() {},
+      hasPointerCapture: () => false,
+      releasePointerCapture() {},
+    };
+  };
+  // 2-column desktop layout: workout & coach on left (x=20), steps & progress on right (x=400)
+  const rows = [
+    makeCard("workout", 20, 20),
+    makeCard("coach", 20, 160),
+    makeCard("steps", 400, 20),
+    makeCard("progress", 400, 160),
+  ];
+  const root = {
+    isConnected: true,
+    querySelectorAll: () => rows,
+    addEventListener: (type, fn) => { handlers[type] = fn; },
+  };
+  h.api.bindHomeCardDrag(root, {
+    selector: "[data-today-card]",
+    attr: "todayCard",
+    gripSelector: "[data-home-grip]",
+    gripOnly: false,
+    getKeys: () => h.api.todayLayout().allOrder,
+    commit: next => h.api.saveDraggedTodayLayout("all", next),
+  });
+
+  // Drag progress (right column, bottom) diagonally onto workout (left column, top)
+  handlers.pointerdown({ isPrimary: true, button: 0, pointerId: 7, pointerType: "mouse", clientX: 500, clientY: 220, target: rows[3] });
+  handlers.pointermove({ isPrimary: true, button: 0, pointerId: 7, pointerType: "mouse", clientX: 120, clientY: 70, target: rows[3] });
+  assert.equal(rows[0].classList.has("today-drop-target"), true, "destination card in left column must highlight as drop target");
+  handlers.pointerup({ isPrimary: true, button: 0, pointerId: 7, pointerType: "mouse", clientX: 120, clientY: 70, target: rows[3] });
+  await Promise.resolve();
+
+  assert.equal(h.getSaves(), 1);
+  const all = h.api.todayLayout().allOrder;
+  assert.ok(all.indexOf("progress") < all.indexOf("workout"), "progress must now sit before workout across the unified Home layout");
+  assert.equal(h.S.settings.dashboardLayout.order[0], "progress", "secondary order stays synced");
+
+  // Coach structured setting validates allOrder too
+  const coachAll = U.checkSetting("dashboardLayout", {
+    order: ["progress", "recovery"],
+    hidden: ["travel"],
+    allOrder: ["steps", "progress", "workout", "coach"],
+  });
+  assert.equal(coachAll.ok, true);
+  assert.deepEqual(coachAll.value.allOrder.slice(0, 4), ["steps", "progress", "workout", "coach"]);
+});
+
+
