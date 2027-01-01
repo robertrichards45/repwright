@@ -18241,7 +18241,7 @@ async function restoreBackup(d, preferences, mealMerges=[]) {
   const localSettings = local.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
     aiPass:localSettings.aiPass, testerLabel:localSettings.testerLabel, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
-    autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
+    autoHeartRateSince:localSettings.autoHeartRateSince, midWorkoutFeedback:localSettings.midWorkoutFeedback, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
   const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
   const next = {...local, ...importedState, settings,
     customEx:[...new Map([...(d.state?.customEx || []), ...(local.customEx || [])].map(exercise => [exercise.id, exercise])).values()],
@@ -32837,6 +32837,25 @@ function coachStepGoalWrite(value) {
 async function coachSettingsChange(c) {
   const U = RWCoachUnifiedTools, stored = await RWDB.get("kv", "state").catch(() => null);
   const changes = [...c.changes];
+  // The two feedback switches share a single explicit opt-in. Include related
+  // changes in the same reviewed write and Undo, including on legacy installs.
+  const requested = key => changes.find(x => x.key === key)?.value;
+  const exercise = requested("guideEffort"), sets = requested("guideEachSetFeedback");
+  const feedback = requested("midWorkoutFeedback");
+  if ((sets === true && exercise === false) ||
+      (feedback !== undefined && ((exercise !== undefined && feedback !== exercise) || (sets === true && !feedback)))) {
+    return {ok:false, saved:false, text:"Set questions require exercise feedback. Choose end only, each exercise, or each set. Nothing changed."};
+  }
+  if (exercise !== undefined || feedback !== undefined || sets === true) {
+    const enabled = exercise ?? feedback ?? true;
+    const add = (key,value) => { if (requested(key) === undefined) changes.push({key,value}); };
+    add("midWorkoutFeedback",enabled);
+    add("guideEffort",enabled);
+    if (!enabled || S.settings.midWorkoutFeedback !== true) add("guideEachSetFeedback",false);
+    // Keep the effective automatic-start preference independent of feedback.
+    if (typeof S.settings.guideAutoStart !== "boolean" && typeof S.settings.midWorkoutFeedback !== "boolean" && S.settings.guideEffort === true)
+      add("guideAutoStart",true);
+  }
   if (changes.some(x => x.key === "fastingOn" && x.value === true) && !fastingAllowed()) return {ok:false, saved:false, text:"The fasting timer isn't available for people under 18. Nothing changed."};
   const turningOn = key => changes.some(x => x.key === key && x.value === true);
   const hiddenTab = (changes.find(x => x.key === "tabs")?.value || []).find(key => !tabAvailable(key) && !turningOn(key === "fuel" ? "nutritionOn" : "bodyOn"));

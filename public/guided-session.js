@@ -2126,17 +2126,20 @@ window.RWGuidedSession = (() => {
     function autoStartEnabled() {
       const {settings} = state().S;
       // Keep the effective preference for existing installs until the user chooses separately.
-      return typeof settings.guideAutoStart === "boolean" ? settings.guideAutoStart : settings.guideEffort === true;
+      return typeof settings.guideAutoStart === "boolean" ? settings.guideAutoStart :
+        typeof settings.midWorkoutFeedback !== "boolean" && settings.guideEffort === true;
     }
     function savedGuidanceOptions(settings) {
       return {spoken:!!settings.guideSpoken, cardio:settings.guideCardio !== false,
-        askEffort:settings.guideEffort === true, askEachSet:settings.guideEachSetFeedback === true, askHeartRate:!!settings.guideHeartRate,
+        askEffort:settings.midWorkoutFeedback === true && settings.guideEffort === true, askEachSet:settings.midWorkoutFeedback === true && settings.guideEachSetFeedback === true, askHeartRate:!!settings.guideHeartRate,
         followUp:canListen() && !!settings.guideConfirmationMic};
     }
     function autoStart({restored=false} = {}) {
       const {ACTIVE,S} = state();
-      matchesManualGuidance(ACTIVE);
-      if (!ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
+      // Restore only this manually guided workout when no auto-start choice exists.
+      const manual = matchesManualGuidance(ACTIVE);
+      const resumeHere = restored && manual && typeof S.settings.guideAutoStart !== "boolean";
+      if (!ACTIVE || ACTIVE.guidanceOff || enabled() || (!resumeHere && !autoStartEnabled())) return;
       // Reload restores written guidance without taking audio focus or warming
       // cloud voice. A deliberate workout start still uses its normal cues.
       beginGuidance(ACTIVE, savedGuidanceOptions(S.settings), restored, !restored);
@@ -2167,9 +2170,9 @@ window.RWGuidedSession = (() => {
         <label class="switch"><input type="checkbox" id="guideSpoken" ${(S.settings.guideSpoken ?? audioReady()) ? "checked" : ""}> Speak workout cues</label>
         ${canListen() ? '<p class="small mute">In the Coach panel, spoken feedback questions open a brief on-device listening window after the question finishes.</p>' : ""}
         <label class="switch"><input type="checkbox" id="guideCardio" ${S.settings.guideCardio !== false ? "checked" : ""}> Encourage me during cardio</label>
-        <label class="switch"><input type="checkbox" id="guideEffort" ${S.settings.guideEffort !== false ? "checked" : ""}> Ask how each completed exercise felt</label>
-        <label class="switch"><input type="checkbox" id="guideEachSetFeedback" ${S.settings.guideEachSetFeedback === true ? "checked" : ""}> Also ask how individual lifting sets felt</label>
-        <p class="small mute">When enabled, feedback prompts carry into future workouts.</p>
+        <label class="switch"><input type="checkbox" id="guideEffort" ${S.settings.midWorkoutFeedback === true && S.settings.guideEffort === true ? "checked" : ""}> Ask how each completed exercise felt</label>
+        <label class="switch"><input type="checkbox" id="guideEachSetFeedback" ${S.settings.midWorkoutFeedback === true && S.settings.guideEachSetFeedback === true ? "checked" : ""}> Also ask how individual lifting sets felt</label>
+        <p class="small mute">Coach asks how the workout felt at the end. Turn on extra questions above only if you want them during training.</p>
         ${canListen() ? `<label class="switch"><input type="checkbox" id="guideConfirmationMic" ${S.settings.guideConfirmationMic ? "checked" : ""}> Listen briefly after Coach asks for confirmation</label>
           <p class="small mute">Opens an on-device listening window after a spoken confirmation prompt. Only confirm or cancel is accepted in that window.</p>` : ""}
         ${window.RW_NATIVE?.platform==="ios"&&window.RW_NATIVE?.coachWake===true ? `<label class="switch"><input type="checkbox" id="guideWakeSetCheckIn" ${S.settings.guideWakeSetCheckIn===true ? "checked" : ""}> Use Hey Coach for lifting set check-ins</label>
@@ -2184,7 +2187,7 @@ window.RWGuidedSession = (() => {
         if (!A) { closeSheet(); return; }
         const options = {spoken:settings.querySelector("#guideSpoken").checked, cardio:settings.querySelector("#guideCardio").checked,
           askEffort:settings.querySelector("#guideEffort")?.checked ?? false,
-          askEachSet:settings.querySelector("#guideEachSetFeedback")?.checked === true,
+          askEachSet:settings.querySelector("#guideEffort")?.checked === true && settings.querySelector("#guideEachSetFeedback")?.checked === true,
           askHeartRate:settings.querySelector("#guideHeartRate").checked,
           followUp:canListen() && !!settings.querySelector("#guideConfirmationMic")?.checked};
         startButton.disabled = true;
@@ -2196,6 +2199,8 @@ window.RWGuidedSession = (() => {
         if (settings.isConnected === false || state().ACTIVE !== A) return;
         S.settings.guideHeartRate = options.askHeartRate;
         if (canListen()) S.settings.guideConfirmationMic = options.followUp;
+        if (typeof S.settings.guideAutoStart !== "boolean" && typeof S.settings.guideEffort === "boolean" && typeof S.settings.midWorkoutFeedback !== "boolean") S.settings.guideAutoStart = autoStartEnabled();
+        S.settings.midWorkoutFeedback = options.askEffort;
         S.settings.guideEffort = options.askEffort;
         S.settings.guideEachSetFeedback = options.askEachSet;
         const wakeSetCheckIn=settings.querySelector("#guideWakeSetCheckIn");

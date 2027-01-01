@@ -18,7 +18,7 @@ INIT = """
 """
 SEED = """async(each)=>{const s=window.__rw.state.S, now=Date.now();
   s.voiceEngine='device';
-  Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideEachSetFeedback:each,guideSpoken:true,
+  Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:each,guideSpoken:true,
     guidedWarmupOffer:false,deviceVoiceFallback:true,coachMicMuted:false});
   const mk=p=>Array.from({length:3},(_,i)=>({id:p+(i+1),t:'n',r:'8',w:'135',u:'lb',done:false}));
   await RWDB.put('kv','state',s);

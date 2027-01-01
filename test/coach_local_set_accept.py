@@ -4240,7 +4240,7 @@ async def timed_guided_review(browser):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
       Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideConfirmationMic:true,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false});
+        guideConfirmationMic:true,midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'timed-positive',name:'Timed practice',start:Date.now()-1000,swaps:[],
         exercises:[{uid:'plank',exId:'plank',name:'Plank',kind:'strength',timed:true,target:{sets:2,reps:'30',rest:30},
@@ -4389,7 +4389,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
       Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+        midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'voice-timed-hold',name:'Timed hold fixture',start:now-600000,swaps:[],
         exercises:[{uid:'plank',exId:'front-plank',name:'Front plank',kind:'time',
@@ -4534,7 +4534,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
       Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+        midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'numbered-set-rest',name:'One-time rest fixture',start:now-600000,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
@@ -4866,7 +4866,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     # rows, muted mic or rest into the four-part approved action.
     await page.evaluate("""async workout=>{
       const s=await RWDB.get('kv','state');
-      Object.assign(s.settings,{coachAutoApply:false,guideEffort:true,guideEachSetFeedback:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
+      Object.assign(s.settings,{coachAutoApply:false,midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{...workout,id:'numbered-set-with-effort-reserve-and-rest'});
     }""",baseline[0])

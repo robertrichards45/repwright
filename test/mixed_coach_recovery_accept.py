@@ -71,7 +71,7 @@ async def scenario(pw,width):
           blocks:[{...base.blocks[0],weeks:[1],days:[monday]}]};
         await RWDB.put('programs',plan.id,plan);
         Object.assign(s,{activeProgramId:plan.id,startDate:'2026-12-07'});
-        Object.assign(s.settings,{readinessCheckIn:false,guideAutoStart:false,guideSpoken:false,guideEffort:true,guideEachSetFeedback:true,guideHeartRate:true});
+        Object.assign(s.settings,{readinessCheckIn:false,guideAutoStart:false,guideSpoken:false,midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:true,guideHeartRate:true});
       }else{
         await RWDB.put('kv','active',{id:'mixed',name:'Mixed training fixture',start:now,swaps:[],
           exercises:[
