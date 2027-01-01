@@ -2125,9 +2125,8 @@ window.RWGuidedSession = (() => {
     }
     function autoStartEnabled() {
       const {settings} = state().S;
-      // Keep the effective preference for existing installs until the user chooses separately.
-      return typeof settings.guideAutoStart === "boolean" ? settings.guideAutoStart :
-        typeof settings.midWorkoutFeedback !== "boolean" && settings.guideEffort === true;
+      // Only an explicit auto-start choice can start guidance for a new workout.
+      return settings.guideAutoStart === true;
     }
     function savedGuidanceOptions(settings) {
       return {spoken:!!settings.guideSpoken, cardio:settings.guideCardio !== false,
@@ -2199,7 +2198,6 @@ window.RWGuidedSession = (() => {
         if (settings.isConnected === false || state().ACTIVE !== A) return;
         S.settings.guideHeartRate = options.askHeartRate;
         if (canListen()) S.settings.guideConfirmationMic = options.followUp;
-        if (typeof S.settings.guideAutoStart !== "boolean" && typeof S.settings.guideEffort === "boolean" && typeof S.settings.midWorkoutFeedback !== "boolean") S.settings.guideAutoStart = autoStartEnabled();
         S.settings.midWorkoutFeedback = options.askEffort;
         S.settings.guideEffort = options.askEffort;
         S.settings.guideEachSetFeedback = options.askEachSet;

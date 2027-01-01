@@ -1,7 +1,7 @@
 """Owner request 2026-12-22: "I want Coach to say the rest time is over every time ... still get a notification ...
 and then I want the music to resume after he's done talking."
 
-Simulated iPhone app. Every rest asks the app for Coach's spoken line (restStart voice:true); the app answers
+Simulated iPhone app. With spoken reminders enabled, every rest asks the app for Coach's spoken line (restStart voice:true); the app answers
 whether it will play it (rw-rest-voice). When it will, the end of rest plays no chime, no phone speech and no
 media player on top (those stopped or doubled up on the music), still vibrates and says "Coach told you". When the
 app can't (older build, voice off), the earlier chime behaviour stays. The setting turns the voice off."""
@@ -24,6 +24,7 @@ window.ReactNativeWebView={postMessage:raw=>{const m=JSON.parse(raw);sent.push(m
 SEED = """async(restVoice)=>{const now=Date.now();const s=await RWDB.get('kv','state')||window.__rw.state.S;
  Object.assign(s,{imported:true,welcomeDismissed:true});
  Object.assign(s.settings,{guideAutoStart:false,units:'lb',sound:true,vibrate:true,restVoice,coachWakeEnabled:false});
+ if(restVoice===null)delete s.settings.restVoice;
  await RWDB.put('kv','state',s);
  const set=id=>({id,t:'n',w:'185',u:'lb',r:'8',rpe:'',min:'',dist:'',done:false});
  await RWDB.put('kv','active',{id:'w1',name:'Upper',start:now-600e3,swaps:[],exercises:[
@@ -41,7 +42,7 @@ async def run(browser, app_voices, rest_voice=True):
     await page.locator('[data-act="doneSet"][data-ei="0"][data-si="0"]').click()
     await page.wait_for_function("()=>sent.some(m=>m.type==='restStart')", timeout=4000)
     start = await page.evaluate("()=>sent.find(m=>m.type==='restStart')")
-    assert start["voice"] is rest_voice, start
+    assert start["voice"] is (rest_voice is True), start
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over", timeout=12000)
     await page.wait_for_timeout(1500)
     claims = await page.evaluate("()=>claims.slice()"); spoken = await page.evaluate("()=>spoken.slice()")
@@ -67,7 +68,8 @@ async def main():
         await run(browser, False)
         await run(browser, None)
         await run(browser, True, rest_voice=False)
+        await run(browser, True, rest_voice=None)
         await browser.close()
-    print("PASS Chromium: Coach's voice announces every rest end in the iPhone app, with nothing playing over it")
+    print("PASS Chromium: spoken rest reminders are opt-in in the iPhone app, with nothing playing over it")
 
 asyncio.run(main())
