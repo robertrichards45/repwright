@@ -463,7 +463,7 @@ test("opt-in set questions still work during rest and after the full exercise", 
   guide.stop();
 });
 
-test("default Guided feedback asks once after four working sets and saves exercise evidence", async () => {
+test("opted-in Guided feedback asks once after four working sets and saves exercise evidence", async () => {
   const prompts=[], messages=[], listeners=new Map(), saved=[];
   const actions=require("../public/coach-actions.js");
   const window={RWCoachActions:actions,RW_NATIVE:{guidedCoach:true},location:{hash:"#train"},
@@ -478,7 +478,7 @@ test("default Guided feedback asks once after four working sets and saves exerci
   const sets=Array.from({length:4},(_,index)=>({id:"set-"+index,t:"n",done:false,w:"135",r:"8",u:"lb"}));
   const exercise={uid:"lift",exId:"bench",name:"Bench press",kind:"strength",target:{sets:4,reps:"8"},sets};
   const ACTIVE={id:"workout",start:now-60000,exercises:[exercise]};
-  const S={settings:{guideEffort:true,guideSpoken:true}}; // Existing users have no new opt-in.
+  const S={settings:{guideEffort:true,guideSpoken:true,midWorkoutFeedback:true}}; // Explicit per-exercise feedback.
   const guide=window.RWGuidedSession.install({
     state:()=>({ACTIVE,S,SERVER:{online:false},restEnd:now+60000}),
     currentSet:()=>({e:exercise,si:sets.findIndex(row=>!row.done)}),

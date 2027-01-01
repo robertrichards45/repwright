@@ -200,19 +200,29 @@ test('native audio preparation reserves the microphone even before the player ex
 
 test('music stays on: with the app\'s one audio session a Coach cue never switches the audio setup (owner report 2026-12-28)',async()=>{
   const h=nativeWakeHarness({nativeAudio:true});
-  await h.api.listenForCoachWake('Coach',()=>{});
+  let hits=0;
+  await h.api.listenForCoachWake('Coach',()=>hits++);
   assert.equal(h.starts.length,1);
+  h.result('Hey Coach',0.96,false);
+  const pending=[...h.timers.values()].find(t=>t.delay===550);
   const cue=h.api.playGuidedCue('YQ==');
   await Promise.resolve();
-  assert.deepEqual(h.nativeCalls,[{base64:'YQ==',duck:true}],'the cue is played by the app, lowering the music');
+  assert.deepEqual(h.nativeCalls,[{base64:'YQ==',duck:false}],'speech mixes without lowering music');
   assert.equal(h.audioModeRequested,false,'the old player never reconfigures the audio');
-  assert.ok(h.aborts>=1,'the wake microphone pauses while the music is lowered');
+  assert.equal(h.aborts,0,'no mic teardown during a cue');
+  h.result('Hey Coach');
+  assert.equal(hits,0);
   assert.equal(await h.api.playCoachTone(660,0.2,0.3),false,'no tone over Coach talking');
   h.finishNative(true);await cue;
+  h.result("Hey Coach");assert.equal(hits,0,"ignore speech tail");
   assert.equal(await h.api.playCoachTone(660,0.2,0.3),true,'after the cue, timer tones play again');
   h.advance(3000);
   await h.api.listenForCoachWake('Coach',()=>{});
-  assert.equal(h.starts.length,2,'the microphone comes back after the cue');
+  assert.equal(h.starts.length,1,'the same microphone remains active');
+  pending.callback();
+  assert.equal(hits,0,'pre-cue interim cannot fire later');
+  h.result('Hey Coach');
+  assert.equal(hits,1,'a real wake works after the cue');
   h.api.stopGuidedNative();
 });
 
