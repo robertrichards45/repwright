@@ -1490,10 +1490,15 @@ async def main():
           await RWDB.put("kv","active",workout);
         }""")
         await page.reload()
-        await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
-        await page.locator("#guideSpoken").uncheck()
-        await page.locator("#guideEffort").uncheck()
-        await page.locator("#guideStart").click()
+        # Same manually guided workout: reload restores written guidance silently.
+        await expect(status).to_be_visible()
+        await expect(page.locator('[data-act="guideStart"]')).to_have_count(0)
+        await expect(page.locator('[data-act="guideStop"]')).to_have_count(1)
+        assert await page.evaluate("""() => {
+          const s = window.__rw.state.S.settings;
+          return s.guideSpoken === false && s.midWorkoutFeedback === false &&
+            !window.bridgeMessages.some(m => ['guidedListen','guidedCue','audioSpeak','audioClip'].includes(m.type));
+        }""")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         panel=page.get_by_role("dialog")
         panel_status=panel.locator("#liveCoachStatus")
