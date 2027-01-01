@@ -77,6 +77,7 @@ export async function listenForCoachWake(
     audioState === 'cue' ||
     audioState === 'listen' ||
     Date.now() < wakeNextAt ||
+    Date.now() < ignoreWakeUntil ||
     AppState.currentState !== 'active'
   ) {
     return;
@@ -476,7 +477,11 @@ async function playNativeClip(play: () => Promise<boolean>, duck: boolean): Prom
   const cleanup = () => {
     if (stopPlayer === mine) stopPlayer = undefined;
     if (audioState === 'cue') audioState = wakeStop ? 'wake' : 'idle';
-    if (duck) ignoreWakeUntil = Date.now() + POST_SPEECH_WAKE_COOLDOWN_MS;
+    if (duck) {
+      // Both cancellation and normal completion must guard a new mic start.
+      wakeNextAt = Math.max(wakeNextAt, Date.now() + POST_SPEECH_WAKE_COOLDOWN_MS);
+      ignoreWakeUntil = wakeNextAt;
+    }
   };
   const mine = () => { stopped = true; void audioStop(); cleanup(); };
   stopPlayer = mine;
@@ -486,7 +491,6 @@ async function playNativeClip(play: () => Promise<boolean>, duck: boolean): Prom
     return ok && !stopped && id === playbackId;
   } finally {
     if (stopPlayer === mine) cleanup();
-    if (duck && id === playbackId) wakeNextAt = Math.max(wakeNextAt, ignoreWakeUntil);
   }
 }
 

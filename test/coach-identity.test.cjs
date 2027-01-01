@@ -119,7 +119,7 @@ function nativeWakeHarness({nativeAudio=false}={}) {
     appleMusicState:()=>musicGate?musicGate.promise:Promise.resolve(musicState),guardAppleMusicAcrossMicStart:(before,_wanted,where)=>{musicGuards.push({before,where});}};
   let musicState=null, musicGate=null; const musicGuards=[];
   let nativeFinish; const nativeCalls=[];
-  const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedNative,resetWakeBackoff,playCoachTone})',sandbox);
+  const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedPlayback,stopGuidedNative,resetWakeBackoff,playCoachTone})',sandbox);
   return {api,events,timers,starts,state,nativeCalls,musicGuards,setMusicState:v=>{musicState=v;},
     holdMusicState:()=>{let resolve;musicGate={promise:new Promise(r=>{resolve=r;}),release:v=>{musicGate=null;resolve(v);}};return musicGate;},finishNative:ok=>nativeFinish?.(ok),get aborts(){return aborts;},get audioModeRequested(){return !!audioMode;},advance:ms=>{now+=ms;},
     deny:()=>{granted=false;},unsupported:()=>{supported=false;},audioReady:()=>audioMode?.(),
@@ -373,4 +373,38 @@ test('a check-in cancelled or backgrounded while Apple Music is being read never
     assert.equal(h.starts.length,0,how);
     assert.deepEqual(h.musicGuards,[],how);
   }
+});
+
+for (const interrupted of [false,true]) test('wake waits 2200ms after '+(interrupted?'cancelled':'completed')+' native speech', async()=>{
+  const h=nativeWakeHarness({nativeAudio:true});
+  const cue=h.api.playGuidedCue('YQ==');
+  await Promise.resolve();
+  if(interrupted) h.api.stopGuidedPlayback();
+  else h.finishNative(true);
+  await cue;
+  h.advance(2199);
+  await h.api.listenForCoachWake('Coach',()=>{});
+  assert.equal(h.starts.length,0,'no early microphone restart');
+  h.advance(1);
+  await h.api.listenForCoachWake('Coach',()=>{});
+  assert.equal(h.starts.length,1,'ready once the speech tail has cleared');
+  h.api.stopGuidedNative();
+});
+
+test('recognition ending during the speech tail cannot shorten the restart delay',async()=>{
+  const h=nativeWakeHarness({nativeAudio:true});
+  const poll=()=>h.api.listenForCoachWake('Coach',()=>{});
+  await poll();
+  h.advance(6000);
+  const cue=h.api.playGuidedCue('YQ==');
+  h.finishNative(true);
+  await cue;
+  h.events.get('end')();
+  h.advance(2199);
+  await poll();
+  assert.equal(h.starts.length,1);
+  h.advance(1);
+  await poll();
+  assert.equal(h.starts.length,2);
+  h.api.stopGuidedNative();
 });
