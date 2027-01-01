@@ -2126,7 +2126,8 @@ window.RWGuidedSession = (() => {
     function autoStartEnabled() {
       const {settings} = state().S;
       // Keep the effective preference for existing installs until the user chooses separately.
-      return typeof settings.guideAutoStart === "boolean" ? settings.guideAutoStart : settings.guideEffort === true;
+      return typeof settings.guideAutoStart === "boolean" ? settings.guideAutoStart :
+        !Object.hasOwn(settings,"midWorkoutFeedback") && settings.guideEffort === true;
     }
     function savedGuidanceOptions(settings) {
       return {spoken:!!settings.guideSpoken, cardio:settings.guideCardio !== false,
@@ -2135,8 +2136,10 @@ window.RWGuidedSession = (() => {
     }
     function autoStart({restored=false} = {}) {
       const {ACTIVE,S} = state();
-      matchesManualGuidance(ACTIVE);
-      if (!ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
+      // Restore only this manually guided workout when no auto-start choice exists.
+      const manual = matchesManualGuidance(ACTIVE);
+      const resumeHere = restored && manual && typeof S.settings.guideAutoStart !== "boolean";
+      if (!ACTIVE || ACTIVE.guidanceOff || enabled() || (!resumeHere && !autoStartEnabled())) return;
       // Reload restores written guidance without taking audio focus or warming
       // cloud voice. A deliberate workout start still uses its normal cues.
       beginGuidance(ACTIVE, savedGuidanceOptions(S.settings), restored, !restored);
@@ -2196,7 +2199,7 @@ window.RWGuidedSession = (() => {
         if (settings.isConnected === false || state().ACTIVE !== A) return;
         S.settings.guideHeartRate = options.askHeartRate;
         if (canListen()) S.settings.guideConfirmationMic = options.followUp;
-        if (typeof S.settings.guideAutoStart !== "boolean") S.settings.guideAutoStart = autoStartEnabled();
+        if (typeof S.settings.guideAutoStart !== "boolean" && typeof S.settings.guideEffort === "boolean" && !Object.hasOwn(S.settings,"midWorkoutFeedback")) S.settings.guideAutoStart = autoStartEnabled();
         S.settings.midWorkoutFeedback = options.askEffort;
         S.settings.guideEffort = options.askEffort;
         S.settings.guideEachSetFeedback = options.askEachSet;
