@@ -424,11 +424,11 @@
     {
       type: "function",
       name: "beyondrep_gym",
-      description: "List, switch, create, update, or delete saved gym environments, set available equipment for today's workout only, or record/remove an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
+      description: "Manage gyms and load limits. set_today_equipment affects only this workout. For saved plans use beyondrep_plan_edit. Stop if the user declines more discussion.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: GYM_ACTIONS, description: "Use set_today_equipment for a temporary change to the active workout. For a requested change to the saved program, use beyondrep_plan_edit with the intended days and scope. If the user declines further discussion, stop asking questions and leave unconfirmed changes unapplied." },
+          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action." },
           gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel)." },
           newName: { type: "string", description: "For update: optional new name for the gym profile." },
           equipment: { type: "array", items: { type: "string", enum: PROFILE_EQUIPMENT }, description: "Equipment keys for create, update, or set_today_equipment." },
