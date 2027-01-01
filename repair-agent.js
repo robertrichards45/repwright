@@ -218,12 +218,18 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
         : memoryJob
           ? ["server.js", "coach-memory-store.js", "coach-memory-routes.js", "public/coach-memory.js", "public/coach-memory-engine.js", "public/coach-longitudinal.js", "public/app.js"]
           : ["server.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
-    const priority = [...(job.regressionTest ? [job.regressionTest] : []), ...(uxJob ? ["public/index.html", "public/design-forged.css", "public/design-premium.css"] : []), ...domainPriority];
+    const equipmentJob = /equipment|gym/i.test(jobText);
+    const priority = [...(job.regressionTest ? [job.regressionTest] : []), ...(uxJob ? ["public/index.html", "public/design-forged.css", "public/design-premium.css"] : []), ...(equipmentJob ? ["public/app.js","public/coach-unified-tools.js","public/named-gyms.js"] : []), ...domainPriority];
     const tracked = [...new Set([...priority, ...allTracked])];
     const domainFiles = new Set(tracked);
     const context = [];
     const relevantWindows = (rel, source) => {
       if (source.length <= 12000) return source;
+      if (equipmentJob && rel === "public/app.js") {
+        const anchors = ['if (c.tool === "gym")', "function coachGearToday(", "function proposeEquip(", "function applyWorkoutProposal("];
+        const excerpts = anchors.map(key => source.indexOf(key)).filter(i => i >= 0).map(i => source.slice(Math.max(0,i-100), i+3900));
+        if (excerpts.length) return excerpts.join("\n/* separate excerpt */\n");
+      }
       const markers = rel === "public/app.js"
         ? ["function coachSystem", "function coachHistoricalEvidence", "const COACH_RECENT_SESSION_LIMIT", "function coachAppSnapshot", "function coachConversationState"]
         : [String(job.code || ""), "memory", "context", "history", "session"];
@@ -245,8 +251,15 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
       const target = safePath(repoRoot, rel);
       if (!target || !fs.existsSync(target.abs)) continue;
       const text = fs.readFileSync(target.abs, "utf8");
-      context.push(`FILE ${rel}\n${relevantWindows(rel, text)}`);
-      if (context.join("\n").length > 60000) break;
+      const remaining = 60000 - context.join("\n\n").length - rel.length - 10;
+      if (remaining < 256) break;
+      const limit = Math.min(remaining, rel === "public/app.js" ? 16500 : 6500);
+      const excerpt = relevantWindows(rel, text);
+      const anchor = equipmentJob && rel === "public/coach-unified-tools.js" ? text.indexOf("beyondrep_gym") : -1;
+      const body = anchor >= 0 ? text.slice(Math.max(0,anchor-200)) : excerpt;
+      const parts = body.split("\n/* relevant source window */\n");
+      const sample = parts.map(part => part.slice(0,Math.floor((limit-1100)/parts.length))).join("\n/* excerpt */\n");
+      context.push(`FILE ${rel}\n${body.length <= limit ? body : sample+"\n/* module tail */\n"+text.slice(-1000)}`);
     }
     const schema = {
       type: "json_schema", name: "autonomous_repair_patch", strict: true,
@@ -322,8 +335,19 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
           const matches = current.split(operation.search).length - 1;
           if (matches !== 1) throw new Error(`search for ${target.rel} matched ${matches} times`);
         }
-        staged.set(target.rel, operation.search ? current.replace(operation.search, operation.replace) : operation.replace);
+        staged.set(target.rel, operation.search ? current.replace(operation.search, () => operation.replace) : operation.replace);
         touched.add(target.rel);
+      }
+      // Reject broken generated JavaScript before any file is written.
+      for (const [rel, content] of staged) {
+        if (/\.[cm]?js$/.test(rel)) {
+          const moduleMode = rel.endsWith(".mjs") || (/\.js$/.test(rel) && /^(?:import |export )/m.test(content));
+          try { execFileSync(process.execPath, ["--check", "--input-type=" + (moduleMode ? "module" : "commonjs")], { input: content, stdio: ["pipe","ignore","pipe"], timeout: 10000 }); }
+          catch (err) {
+            const reason = String(err.stderr || "").match(/SyntaxError:[^\n]*/)?.[0] || "syntax check unavailable";
+            throw new Error(rel + ": " + reason);
+          }
+        }
       }
       for (const [rel, content] of staged) {
         const target = safePath(repoRoot, rel);

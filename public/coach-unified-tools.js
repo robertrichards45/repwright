@@ -428,7 +428,7 @@
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: GYM_ACTIONS, description: "Gym environment action." },
+          action: { type: "string", enum: GYM_ACTIONS, description: "Use set_today_equipment for a temporary change to the active workout. For a requested change to the saved program, use beyondrep_plan_edit with the intended days and scope. If the user declines further discussion, stop asking questions and leave unconfirmed changes unapplied." },
           gymName: { type: "string", description: "Name or id of the saved gym (e.g. Home Gym, Commercial Gym, Travel)." },
           newName: { type: "string", description: "For update: optional new name for the gym profile." },
           equipment: { type: "array", items: { type: "string", enum: PROFILE_EQUIPMENT }, description: "Equipment keys for create, update, or set_today_equipment." },
