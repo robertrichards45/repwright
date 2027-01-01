@@ -97,6 +97,14 @@ test("stale workout, changed set or old timestamp cannot write",async()=>{
     const h=harness();await h.run(patch);assert.equal(h.calls.length,0);assert.equal(h.replies[0].ok,false);
   }
 });
+test("Watch relay expires at exactly 20 seconds, including clock skew",async()=>{
+  const now=1800000000000;
+  for(const delta of [-20001,-20000,-19999,19999,20000,20001]){
+    const h=harness({Date:class extends Date{static now(){return now;}}});
+    await h.run({at:now+delta});
+    assert.equal(h.calls.length,Math.abs(delta)<20000?1:0,String(delta));
+  }
+});
 test("mute, pending review, locked account or busy Coach cannot write",async()=>{
   for(const patch of [{S:{settings:{coachMicMuted:true}}},{pendingCoachChange:()=>({id:"review"})},{coachChatKey:()=>"chat:locked"},{coachBusy:true}]){
     const h=harness(patch);await h.run();assert.equal(h.calls.length,0);assert.equal(h.replies[0].ok,false);

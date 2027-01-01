@@ -30,25 +30,29 @@ SEED = """async(restVoice)=>{const now=Date.now();const s=await RWDB.get('kv','s
  await RWDB.put('kv','active',{id:'w1',name:'Upper',start:now-600e3,swaps:[],exercises:[
   {uid:'b',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:3,reps:'8',rest:5},sets:[set('b1'),set('b2'),set('b3')]}]});}"""
 
-async def run(browser, app_voices, rest_voice=True):
+async def run(browser, app_voices, rest_voice=True, gym=False):
     ctx = await browser.new_context(viewport={"width":390,"height":844}, service_workers="block")
     await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
     await ctx.add_init_script(INIT + ("" if app_voices is None else f"window.appVoices={'true' if app_voices else 'false'};"))
     page = await ctx.new_page(); errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
     await page.goto(BASE + "/#train"); await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate(SEED, rest_voice); await page.reload(); await page.wait_for_function("()=>!!window.__rw?.state.ACTIVE")
+    seed = SEED.replace("imported:true", "voiceEngine:'verse',voiceStyle:'gymBro',imported:true") if gym else SEED
+    await page.evaluate(seed, rest_voice); await page.reload(); await page.wait_for_function("()=>!!window.__rw?.state.ACTIVE")
     await page.wait_for_timeout(700)
     await page.evaluate("()=>{claims.length=0;sent.length=0;spoken.length=0;}")
     await page.locator('[data-act="doneSet"][data-ei="0"][data-si="0"]').click()
     await page.wait_for_function("()=>sent.some(m=>m.type==='restStart')", timeout=4000)
     start = await page.evaluate("()=>sent.find(m=>m.type==='restStart')")
-    assert start["voice"] is (rest_voice is True), start
+    assert start["voice"] is (rest_voice is True and not gym), start
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over", timeout=12000)
     await page.wait_for_timeout(1500)
     claims = await page.evaluate("()=>claims.slice()"); spoken = await page.evaluate("()=>spoken.slice()")
     text = (await page.locator("#restCompletion").text_content() or "").lower()
     haptic = await page.evaluate("()=>sent.some(m=>m.type==='haptic')")
-    if app_voices and rest_voice:
+    if gym:
+        assert not spoken and not start.get("foregroundVoice") and claims, (start, spoken, claims)
+        label = "Gym Bro keeps the timer signal without requesting iPhone speech"
+    elif app_voices and rest_voice:
         assert claims == [] and spoken == [], f"nothing plays on top of Coach's voice: {claims} {spoken}"
         assert "coach told you" in text, text
         assert haptic, "still vibrates"
@@ -69,6 +73,7 @@ async def main():
         await run(browser, None)
         await run(browser, True, rest_voice=False)
         await run(browser, True, rest_voice=None)
+        await run(browser, True, gym=True)
         await browser.close()
     print("PASS Chromium: spoken rest reminders are opt-in in the iPhone app, with nothing playing over it")
 

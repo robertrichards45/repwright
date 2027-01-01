@@ -747,7 +747,7 @@ function native(msg) {
   try {
     if(!window.ReactNativeWebView)return false;
     // Only request a spoken rest alert when enabled in Settings › Logger.
-    if(msg.type==="restStart")msg={...msg,voice:S.settings.restVoice===true,...(ownsForegroundRest()?{foregroundVoice:true}:{})};
+    if(msg.type==="restStart")msg={...msg,voice:phoneRestEnabled(),...(ownsForegroundRest()?{foregroundVoice:true}:{})};
     if(msg.type==="restStart"||msg.type==="restCancel")restVoiceAt=0;   // until the app answers for the new rest
     if(msg.type==="guidedListen")stopCompletedRecapSpeech();
     if(appLoaded&&["guidedListen","guidedCue"].includes(msg.type))stopCoachWakeBridge();
@@ -2107,14 +2107,14 @@ async function handleWatchCoachRequest(detail) {
   const workoutId = String(ACTIVE?.id || ""), reviewKey = workoutId ? String(watchSummary().live?.key || "") : "";
   const canAct = (expectedReview=null) =>
     chatScope !== "chat:locked" && coachChatKey() === chatScope && appLoaded && !document.hidden &&
-    Number.isFinite(detail.at) && Math.abs(Date.now() - detail.at) <= 20000 &&
+    Number.isFinite(detail.at) && Math.abs(Date.now() - detail.at) < 20000 &&
     !S.settings.coachMicMuted && !coachBusy && !coachChangeBusy && pendingCoachChange() === expectedReview &&
     !coachChangeQuestion && !coachToolQueue && !$("#sheet") && !nativeGuidedCaptureId &&
     String(ACTIVE?.id || "") === workoutId &&
     (workoutId ? detail.workoutId === workoutId && detail.key === reviewKey && String(watchSummary().live?.key || "") === reviewKey : !detail.workoutId);
   const current = () => canAct();
   const canRead = () => {
-    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) >= 20000 ||
         coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion || coachToolQueue || $("#sheet")) return false;
     if (!detail.workoutId) return true;
     const live = watchSummary().live;
@@ -8676,9 +8676,17 @@ function drawRestCompletion() {
   if (status.textContent !== message) status.textContent = message;
   status.hidden = !message;
 }
+// Native notifications and foreground speech both use the installed OS voice.
+// A selected Coach voice uses the guided rest handoff or the normal timer signal.
+function phoneRestEnabled(){
+  const st=S.settings;
+  if(st.restVoice!==true||st.deviceVoiceFallback===false)return false;
+  return S.voiceEngine==="device"||(!S.voiceEngine&&!S.liveCoachVoice&&
+    !(st.aiConsent===true&&st.aiConsentProvider==="openai"));
+}
 function ownsForegroundRest(fallback=false){
   return (window.RW_NATIVE?.foregroundRest===true||fallback)&&window.RWNativeAudio?.active===true&&
-    typeof window.RWCoachAudioSession?.restBrief==="function"&&S.settings.restVoice===true;
+    typeof window.RWCoachAudioSession?.restBrief==="function"&&phoneRestEnabled();
 }
 let restBriefHistory = [], restBriefWorkoutKey = "";
 function announceForegroundRest(source){
@@ -8749,7 +8757,7 @@ function restDone(inApp=true,natural=false,source=null) {
   }
   // The iPhone app said Coach's voice announces this rest's end (the rest notification plays it): no chime and no
   // second spoken cue on top of it; the vibration stays (owner request 2026-12-22).
-  const voiced=natural&&inApp&&restVoiceAt>0&&Math.abs(Date.now()-restVoiceAt)<4000&&S.settings.restVoice===true;
+  const voiced=natural&&inApp&&restVoiceAt>0&&Math.abs(Date.now()-restVoiceAt)<4000&&phoneRestEnabled();
   if(voiced){
     restVoiceAt=0;
     const receipt=restCompletion={workout:ACTIVE,outcome:window.RWNativeAudio?.active?"scheduled":"voiced",controller:null};
@@ -17653,7 +17661,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${NATIVE()?tg("restVoice", "Coach says when rest is over"):""}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${NATIVE()?tg("restVoice", "Speak rest alerts with the device voice (when no AI voice is selected)"):""}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   </section>
   ${open("reminders")}${workoutReminderSettings()}</section>
   ${open("music")}${premiumBridge.musicSourceSettingsMarkup()}</section>
@@ -17697,7 +17705,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <button class="btn sm" type="button" id="nativeWakeReconnect" ${showNativeWakeRepair()?"":"hidden"} ${nativeWakeRepairPending()||st.coachMicMuted||peerWakeMuted?"disabled":""}>Check iPhone wake connection</button>
   <p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
   ${!window.RW_NATIVE?.coachWake? `<label class="switch"><input type="checkbox" id="browserMusicPrioritySetting" ${browserMusicPriority()?"checked":""}> Prioritize music (pause automatic wake listening)</label><p class="small mute" style="margin:0">Keeps the browser wake microphone off, including after reopening BeyondRep. Your Hey Coach preference stays saved. Tap Talk to Coach when needed, or turn this option off to restore hands-free wake listening. iPhone browser microphone use can still interrupt other apps during an intentional conversation.</p>`:""}
-  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
+  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback === true ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideAutoStart === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Off by default. Turn this on to start guidance with each new workout. You can still start it manually for one workout.</p>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
@@ -21546,7 +21554,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     refreshEmergencyPause:!previewOnly?refreshActiveCoachPause:null,
     explicitStartOnly:unavailable===liveCoachChecking,
     previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
-    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
+    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback===true, allowRoutineVoice:S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     wakeStart:!previewOnly && wakeStart,
     wakeShortcutAllowed:()=>window.RW_NATIVE?.guidedCoach===true&&window.RW_NATIVE?.platform==="ios"&&
