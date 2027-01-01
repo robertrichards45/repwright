@@ -346,7 +346,7 @@ export async function playCoachSoundFile(path: string) {
   if (nativeAudioAvailable) {
     // The clip's promise settles when it ends, but the notification handler has three seconds to answer before iOS
     // plays its own copy on top. A clip that can't start says so at once; one still playing after a moment has started.
-    const played = playNativeClip(() => audioPlayFile(path, true), true).catch(() => false);
+    const played = playNativeClip(() => audioPlayFile(path, false), true).catch(() => false);
     return Promise.race([played, new Promise<boolean>(resolve => setTimeout(() => resolve(true), 700))]);
   }
   stopCoachWake();
@@ -391,7 +391,7 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
     return;
   }
   if (nativeAudioAvailable) {
-    await playNativeClip(() => audioPlay(base64, true), true);
+    await playNativeClip(() => audioPlay(base64, false), true);
     return;
   }
   stopCoachWake();
@@ -456,8 +456,8 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
 }
 
 // Native playback in the app's one audio session (owner report 2026-12-28: music still cutting out). No audio
-// session category change. While other music is lowered for Coach's voice, the wake microphone pauses (lowering and
-// restoring the music needs the session briefly to itself); tones play over everything without lowering it.
+// session category change. Mix speech at the user's music volume. The second flag still gates the wake
+// microphone during speech so Coach cannot trigger itself. Tones leave the mic alone.
 async function playNativeClip(play: () => Promise<boolean>, duck: boolean): Promise<boolean> {
   if (stopListening) return false;
   if (duck) {
@@ -484,7 +484,7 @@ async function playNativeClip(play: () => Promise<boolean>, duck: boolean): Prom
 }
 
 export function playCoachClip(base64: string, duck = true) {
-  return playNativeClip(() => audioPlay(base64, duck), duck);
+  return playNativeClip(() => audioPlay(base64, false), duck);
 }
 
 export function playCoachTone(frequency: unknown, seconds: unknown, volume: unknown) {
@@ -494,5 +494,5 @@ export function playCoachTone(frequency: unknown, seconds: unknown, volume: unkn
 }
 
 export function speakCoachText(text: unknown, voice: unknown, rate: unknown, pitch: unknown, volume: unknown, duck = true) {
-  return playNativeClip(() => audioSpeak(text, voice, rate, pitch, volume, duck), duck);
+  return playNativeClip(() => audioSpeak(text, voice, rate, pitch, volume, false), duck);
 }
