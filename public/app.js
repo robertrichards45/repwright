@@ -884,7 +884,7 @@ async function requestAi(body,provider,signal) {
   if (!r.ok) {
     if(r.status===401&&SERVER.deviceAccessEnabled)void checkServer();
     const fallback = r.status === 429 ? (j.reason === "server_daily_limit" ? "This server has reached today’s AI request limit. Manual workouts and logging still work." : AI_TROUBLE.busy) : r.status >= 500 ? AI_TROUBLE.down : "AI request failed (" + r.status + ")";
-    throw Object.assign(new Error(typeof j.error === "string" && j.error ? j.error : fallback), {status:r.status, retryable:r.status === 429 || r.status >= 500, reason:typeof j.reason==="string" ? j.reason.slice(0,60) : null});
+    throw Object.assign(new Error(typeof j.error === "string" && j.error ? j.error : fallback), {status:r.status, retryable:r.status === 429 || r.status >= 500, reason:typeof j.reason==="string" ? j.reason.slice(0,60) : null, code:typeof j.code==="string" ? j.code.slice(0,60) : null});
   }
   return j;
 }
@@ -4942,6 +4942,25 @@ function buildScheduledWorkout(p, d, wk, dow) {
         !Number.isInteger(hint.reps) || hint.reps < Number(range[1]) || hint.reps > Number(range[2])) continue;
     for (const set of exercise.sets) set.r = String(hint.reps);
     (draft.adjustLog ||= []).push({title:`${exercise.name}: ${hint.reps} reps from recent coach feedback`});
+  }
+  // When an explicit saved gym is selected, swap out exercises that don't fit that gym's equipment.
+  if (S.settings?.activeGymId && S.settings.activeGymId !== "default" && Array.isArray(S.profile?.equipment) && typeof bestSwap === "function" && typeof applySwap === "function") {
+    const eq = S.profile.equipment, gymLabel = S.settings.activeGymLabel || S.settings.activeGymId || "switched gym";
+    for (const exercise of draft.exercises) {
+      if (exercise.skipped || exercise.kind !== "strength") continue;
+      const x = exOf(exercise.exId);
+      if (!x) continue;
+      if (hasEquip(x.e, eq) && allowed(x, {...trainingProfile(), equipment: eq})) continue;
+      const sub = bestSwap(exercise, eq, draft.exercises);
+      if (sub) {
+        const origName = exercise.name;
+        applySwap(exercise, sub);
+        if (exercise.kind === "strength" && typeof loadBasisFor === "function") {
+          exercise.loadBasis = loadBasisFor(sub) || null;
+        }
+        (draft.adjustLog ||= []).push({title:`${origName} → ${sub.n} (${gymLabel})`});
+      }
+    }
   }
   return draft;
 }
@@ -15421,7 +15440,137 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
     <div class="row profile-save"><button class="btn pri">Save fitness profile</button></div>
   </form>`;
 }
-VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p><nav class="profile-jump" aria-label="Profile sections">${[["pf-goals","Goals"],["pf-equipment","Equipment"],["pf-body","Body"],["pf-limits","Limitations"],["pf-food","Food"]].map(([id,label])=>`<button type="button" class="btn sm" data-act="profileJump" data-to="${id}">${label}</button>`).join("")}<button type="submit" form="fitnessProfile" class="btn sm pri profile-jump-save">Save</button></nav>${profileFields(S.profile,S.settings.units === "kg",profileEntryUnits(S.settings,S.settings.units === "kg"))}</div>`;
+function profilePlanImpact(before, after) {
+  const norm = list => [...new Set(Array.isArray(list) ? list : [])].sort().join(",");
+  const labels = [];
+  if ((before?.goals?.[0] || "general") !== (after?.goals?.[0] || "general")) labels.push("Primary goal");
+  if (norm(before?.goals) !== norm(after?.goals)) labels.push("Goals");
+  if (Number(before?.daysPerWeek || 0) !== Number(after?.daysPerWeek || 0)) labels.push("Workouts per week");
+  if (Number(before?.sessionMin || 0) !== Number(after?.sessionMin || 0)) labels.push("Session length");
+  if (norm(before?.equipment) !== norm(after?.equipment)) labels.push("Equipment");
+  if (norm(before?.limits) !== norm(after?.limits)) labels.push("Limitations");
+  return { changed: labels.length > 0, labels };
+}
+function isPlanLimitError(error) {
+  if (!error || typeof error !== "object") return false;
+  if (error.status === 402) return true;
+  const tag = String(error.reason || error.code || "");
+  return ["tier", "plan_limit", "weekly_limit", "monthly_limit", "allowance", "account_limit", "quota_exceeded", "limit", "server_daily_limit"].includes(tag);
+}
+async function hydrateProfileGyms(host) {
+  if (!host || !window.RWNamedGyms) { if (host) host.innerHTML = `<p class="small mute">Saved gyms aren’t available right now.</p>`; return; }
+  const known = Object.keys(RW.EQUIP);
+  const GYM_PRESETS = {
+    home: { label: "Home gym", equipment: ["db", "bn", "bd"] },
+    commercial: { label: "Commercial gym", equipment: ["bb", "rk", "bn", "db", "cb", "lp", "mc", "sm", "kb", "bd", "pb", "dp", "ez", "tb", "lm", "bk", "el", "tm", "st"] },
+    travel: { label: "Travel / hotel", equipment: ["db", "bd", "bk", "tm", "el"] },
+  };
+  let raw = null, gyms = [];
+  const saveList = async (next, id) => {
+    try {
+      if (S.settings?.activeGymId === id) {
+        await RWNamedGyms.selectGym(RWDB, S, raw, next, next.find(g => g.id === id) || { id: "default" });
+        for (const box of $$('#fitnessProfile input[name="equipment"]')) box.checked = !!S.profile.equipment?.includes(box.value);
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+      } else if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next) ||
+                 JSON.stringify(await RWDB.get("kv", "gymProfiles")) !== JSON.stringify(next)) {
+        throw Error("Couldn’t verify saved gyms. Refresh your profile and try again.");
+      }
+      raw = next; gyms = RWNamedGyms.normalize(raw, known);
+      return true;
+    } catch (err) { warnSave(err); return false; }
+  };
+  try { raw = (await RWDB.get("kv", "gymProfiles")) ?? null; gyms = RWNamedGyms.normalize(raw, known); }
+  catch { host.innerHTML = `<p class="small mute">Couldn’t load saved gyms on this device.</p>`; return; }
+  if (!host.isConnected || route() !== "profile") return;
+  const draw = () => {
+    const activeId = S.settings?.activeGymId || "";
+    const listHtml = gyms.length
+      ? `<div class="list">${gyms.map(g => {
+          const isActive = g.id === activeId;
+          const gear = g.equipment.map(k => RW.EQUIP[k] || k).slice(0, 6).join(", ") + (g.equipment.length > 6 ? ` +${g.equipment.length - 6} more` : "");
+          return `<div class="li" data-gym-row="${esc(g.id)}"><span class="grow"><b>${esc(g.label)}</b>${isActive ? ' <span class="tag ok">Active</span>' : ""}<span class="small mute" style="display:block">${esc(gear || "Bodyweight only")}</span></span><div class="row" style="gap:6px"><button type="button" class="btn sm ${isActive ? "ghost" : "pri"}" data-gym-use="${esc(g.id)}">${isActive ? "Active" : "Use this gym"}</button><button type="button" class="btn sm ghost" data-gym-del="${esc(g.id)}">Remove</button></div></div>`;
+        }).join("")}</div>`
+      : `<p class="small mute">No saved gyms yet. Add your home or commercial gym below to switch in one tap.</p>`;
+    host.innerHTML = `${listHtml}
+      <form id="profileGymForm" class="stack" style="gap:8px;padding-top:8px;border-top:1px solid var(--line)">
+        <label class="f">Add or update a gym<input type="text" id="profileGymName" maxlength="40" placeholder="e.g. Home gym or Commercial gym"></label>
+        <div class="row wrap" style="gap:6px">
+          <button type="button" class="btn sm" data-gym-fill="home">Home (DB + bench)</button>
+          <button type="button" class="btn sm" data-gym-fill="commercial">Commercial gym</button>
+          <button type="button" class="btn sm" data-gym-fill="travel">Travel / hotel</button>
+        </div>
+        <details><summary class="small">Choose equipment for this gym</summary><div class="checks">${Object.entries(RW.EQUIP).filter(([k]) => k !== "bw").map(([k, l]) => `<label><input type="checkbox" data-gym-eq="${esc(k)}" ${(S.profile?.equipment || []).includes(k) ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div></details>
+        <div class="row"><button type="submit" class="btn sm pri">Save gym</button><span id="profileGymStatus" class="small mute" role="status"></span></div>
+      </form>`;
+    for (const btn of $$("[data-gym-fill]", host)) {
+      btn.onclick = () => {
+        const preset = GYM_PRESETS[btn.dataset.gymFill];
+        if (!preset) return;
+        const nameEl = $("#profileGymName", host);
+        if (nameEl && !nameEl.value.trim()) nameEl.value = preset.label;
+        for (const box of $$("[data-gym-eq]", host)) box.checked = preset.equipment.includes(box.dataset.gymEq);
+      };
+    }
+    for (const btn of $$("[data-gym-use]", host)) {
+      btn.onclick = async () => {
+        const gym = gyms.find(x => x.id === btn.dataset.gymUse);
+        if (!gym) return;
+        try { await RWNamedGyms.selectGym(RWDB, S, raw, raw, gym); }
+        catch (err) { warnSave(err); return; }
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+        for (const box of $$('#fitnessProfile input[name="equipment"]')) box.checked = gym.equipment.includes(box.value);
+        draw();
+        if (ACTIVE) {
+          if (ACTIVE.interval || ACTIVE.outdoorRun) {
+            toast(`Switched to ${gym.label}. Your active cardio session won’t change mid-workout.`);
+          } else {
+            if (route() !== "train") go("train");
+            equipmentTodaySheet(gym.equipment);
+            toast(`Switched to ${gym.label}. Review swaps for your active workout.`);
+          }
+        } else if (prog()) {
+          const nx = nextPlanned(prog()), day = nx?.day;
+          const mismatched = day ? day.items.filter(it => it.kind !== "warmup" && it.kind !== "rest").filter(it => { const x = exOf(it.exId || it.ex); return !hasEquip(x.e, gym.equipment); }) : [];
+          if (mismatched.length) {
+            sheet(`<h3>Switched to ${esc(gym.label)}</h3><p>${mismatched.length} exercise${mismatched.length === 1 ? "" : "s"} in your next session (${esc(day.name)}) don’t fit this gym’s gear: <b>${esc(mismatched.map(it => it.ex || exOf(it.exId).n).slice(0, 4).join(", "))}</b>. Starting that workout will swap them automatically to fit ${esc(gym.label)}.</p><div class="row wrap"><button type="button" class="btn pri" data-act="close">Got it</button><a class="btn" href="#build" data-act="close">Update full plan</a></div>`);
+          } else {
+            toast(`Switched to ${gym.label}. Your next session fits this gym.`);
+          }
+        } else {
+          toast(`Switched to ${gym.label}.`);
+        }
+      };
+    }
+    for (const btn of $$("[data-gym-del]", host)) {
+      btn.onclick = async () => {
+        if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = "Tap to confirm"; setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; } }, 4000); return; }
+        const id = btn.dataset.gymDel;
+        const next = gyms.filter(x => x.id !== id);
+        if (!await saveList(next, id)) return;
+        draw(); toast("Gym removed");
+      };
+    }
+    const gForm = $("#profileGymForm", host);
+    if (gForm) gForm.onsubmit = async ev => {
+      ev.preventDefault();
+      const name = ($("#profileGymName", host)?.value || "").trim().replace(/\s+/g, " ");
+      const st = $("#profileGymStatus", host);
+      if (!name) { if (st) st.textContent = "Enter a name for this gym."; return; }
+      const equipment = $$("[data-gym-eq]:checked", host).map(el => el.dataset.gymEq);
+      if (!equipment.length) { if (st) st.textContent = "Check at least one piece of equipment."; return; }
+      const match = gyms.find(x => x.label.toLowerCase() === name.toLowerCase());
+      const id = match?.id || uid();
+      let next;
+      try { next = RWNamedGyms.save(raw, { id, label: name, equipment }, known); }
+      catch (err) { if (st) st.textContent = err?.message || "Couldn’t save gym."; return; }
+      if (!await saveList(next, id)) return;
+      draw(); toast(`Saved ${name}`);
+    };
+  };
+  draw();
+}
+VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p><nav class="profile-jump" aria-label="Profile sections">${[["pf-gyms","Gyms"],["pf-goals","Goals"],["pf-equipment","Equipment"],["pf-body","Body"],["pf-limits","Limitations"],["pf-food","Food"]].map(([id,label])=>`<button type="button" class="btn sm" data-act="profileJump" data-to="${id}">${label}</button>`).join("")}<button type="submit" form="fitnessProfile" class="btn sm pri profile-jump-save">Save</button></nav><section class="card stack" id="pf-gyms" aria-label="Saved gyms"><h3>Saved gyms</h3><p class="small mute" style="margin:0">Save your home gym, commercial gym, or travel setup and switch anytime. Switching updates your equipment and adapts today’s exercises to fit.</p><div id="profileGymsHost"><p class="small mute">Loading saved gyms…</p></div></section>${profileFields(S.profile,S.settings.units === "kg",profileEntryUnits(S.settings,S.settings.units === "kg"))}</div>`;
 function profileFromForm(form, metric, previous, display=profileEntryUnits(null,metric)) {
   const number = name => { const value = Number(form.get(name)); return Number.isFinite(value) && value > 0 ? value : ""; };
   const scale = (name,factor) => {
@@ -15449,14 +15598,27 @@ function profileFromForm(form, metric, previous, display=profileEntryUnits(null,
       avoid:text("foodAvoid",180), needs:text("foodNeeds",180), calories:number("calories"), protein:number("protein"), carbs:number("carbs"), fat:number("fat")}};
 }
 VIEWS.profile.after = () => {
+  void hydrateProfileGyms($("#profileGymsHost"));
   const form = $("#fitnessProfile");
   form.onsubmit = async event => {
     event.preventDefault();
-    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",S.profile,profileEntryUnits(S.settings,S.settings.units === "kg"));
-    try { await RWDB.putStatePreservingBody({...S,profile},{profileWeightEdited:profile.weightLb !== S.profile.weightLb}); }
+    const prev = S.profile;
+    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",prev,profileEntryUnits(S.settings,S.settings.units === "kg"));
+    try { await RWDB.putStatePreservingBody({...S,profile},{profileWeightEdited:profile.weightLb !== prev.weightLb}); }
     catch (error) { warnSave(error); return; }
     S.profile = profile;
-    toast("Fitness profile saved");
+    const impact = profilePlanImpact(prev, profile);
+    if (prog() && impact.changed) {
+      const summary = impact.labels.join(", ");
+      const dialog = sheet(`<h3>Update your plan?</h3><p>You changed: <b>${esc(summary)}</b>. Your profile is saved. Want to update your active plan to match?</p><div class="row wrap"><a class="btn pri" href="#build" data-act="close">Update my plan</a><button type="button" class="btn" id="profAskCoach">Ask Coach to adjust</button><button type="button" class="btn ghost" data-act="close">Keep current plan</button></div>`);
+      $("#profAskCoach", dialog)?.addEventListener("click", () => {
+        coachDraftStore(`I updated my ${summary.toLowerCase()} in my profile. Should we update my plan to match?`);
+        closeSheet();
+        go("coach");
+      });
+    } else {
+      toast("Fitness profile saved");
+    }
   };
 };
 // ---- Problem reports and service status (RW-P53.01/02/04/06) ----
@@ -17801,7 +17963,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </section>
   ${page && page !== "all" ? "" : `<nav class="card settings-links" aria-label="Help and account"><button type="button" class="li settings-link" data-act="reportProblem" data-screen="settings" data-cat="idea"><span class="grow"><b>Send feedback</b><span class="small mute">Ideas, confusing spots or problems, straight to the person building the app</span></span>${ic("chev",18)}</button><a class="li settings-link" href="#learn"><span class="grow"><b>Learning Center</b><span class="small mute">Guides, tutorials and a hands-free practice workout</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#guide"><span class="grow"><b>Interactive guide</b><span class="small mute">Searchable walkthroughs for hands-free Coach, music, Watch & shifts</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#subscriptions"><span class="grow"><b>Subscription & account</b><span class="small mute">Tier details, Family Sharing privacy & permanent deletion</span></span>${ic("chev",18)}</a><a class="li settings-link" href="#help"><span class="grow"><b>Help & status</b><span class="small mute">Connection checks, recovery steps and problem reports</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/privacy"><span class="grow"><b>Privacy Policy</b><span class="small mute">What stays on your phone, what leaves it and your choices</span></span>${ic("chev",18)}</a><a class="li settings-link" href="/terms"><span class="grow"><b>Terms of Use</b><span class="small mute">Including the fitness and AI safety terms</span></span>${ic("chev",18)}</a></nav>`}
   ${open("data")}
-  <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout notes are included.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div>
+  <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout notes are included.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row wrap"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><a class="btn sm" href="#photos">Progress photos backup &amp; restore</a><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div>
   <div class="card stack"><h3>Export for a spreadsheet</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button></div></div>
   <div class="card stack" id="cloudBackup" ${cloudBackupCard() ? "" : "hidden"}>${cloudBackupCard()}</div></section>
   ${page ? "" : `<footer class="stack settings-foot"><div class="row between settings-version"><span class="small mute">${window.RW_NATIVE?.version ? "iPhone app " + esc(window.RW_NATIVE.version) : "BeyondRep web app"}${!SERVER.web ? "" : currentWebBuild() !== SERVER.web ? " · update ready" : " · up to date"}</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
@@ -21975,7 +22137,9 @@ VIEWS.coach = () => {
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
   <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${m.via === "watch" && m.role === "user" ? '<span class="small mute">From your watch</span><br>' : m.via==="voice"?'<span class="small mute">Voice transcript</span><br>':""}${m.role === "assistant" ? coachRichText(m.content) : esc(m.content)}${m.transcriptTruncated?'<small> (Transcript shortened to fit local history.)</small>':""}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.local&&m.learn?.id ? (window.RWLearn?.chatLinks?.(m.learn) || "") : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}" ${m.missedId ? `data-missed-id="${esc(m.missedId)}" data-value="${esc(c.value)}"` : ""}>${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
-  ${coachFailure && Date.now() - coachFailure.at < 15 * 60000 ? `<div class="coach-fail" role="alert"><span><b>Coach couldn’t answer.</b> ${esc(coachFailure.message)}</span><button type="button" class="btn sm" data-act="coachRetry">Try again</button></div>` : ""}
+  ${coachFailure && Date.now() - coachFailure.at < 15 * 60000 ? (isPlanLimitError(coachFailure)
+    ? `<div class="coach-fail coach-limit" role="alert"><span><b>Coach message limit reached.</b> ${esc(coachFailure.message)} Workouts, timers, and manual logging still work normally.</span><a class="btn sm pri" href="#subscriptions">See plans</a></div>`
+    : `<div class="coach-fail" role="alert"><span><b>Coach couldn’t answer.</b> ${esc(coachFailure.message)}</span><button type="button" class="btn sm" data-act="coachRetry">Try again</button></div>`) : ""}
   <div id="coachPendingBar" class="cc-pending-bar" role="region" aria-label="Change waiting for your OK" hidden></div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
@@ -27555,7 +27719,22 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   }
   if (c.tool === "gym") {
     const GP = window.RWGymProfiles;
-    const list = GP?.list ? GP.list(S.settings) : [{ id: "default", name: "Default Gym" }, { id: "travel", name: "Travel" }];
+    const builtIn = GP?.list ? GP.list(S.settings) : [{ id: "default", name: "Default Gym" }, { id: "travel", name: "Travel" }];
+    let namedList = [], rawNamed = null;
+    if (window.RWNamedGyms?.normalize && typeof RWDB?.get === "function" && typeof RW !== "undefined" && RW?.EQUIP) {
+      try {
+        rawNamed = (await RWDB.get("kv", "gymProfiles").catch(() => null)) ?? null;
+        namedList = window.RWNamedGyms.normalize(rawNamed, Object.keys(RW.EQUIP)).map(g => ({ ...g, name: g.label, named: true }));
+      } catch { namedList = []; }
+    }
+    const list = [];
+    const seenGymIds = new Set();
+    for (const g of [...builtIn, ...namedList]) {
+      const gid = g?.id;
+      if (!gid || seenGymIds.has(gid)) continue;
+      seenGymIds.add(gid);
+      list.push(g);
+    }
     const label = g => g?.name || g?.id || "";
     const curId = S.settings.activeGymId || "default", current = list.find(g => g.id === curId);
     if (c.action === "list" || c.action === "status") {
@@ -27591,7 +27770,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const saveGyms = async (change, msg) => {
         let next;
         try { next = change(); } catch (error) { return { ok: false, saved: false, text: `${error?.message || "That gym change isn't allowed."} Nothing changed.` }; }
-        if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next).catch(() => false)) return { ok: false, saved: false, stale: true, text: "Your saved gyms changed elsewhere. Nothing changed; try again." };
+        const active = rows.find(g => g.id === curId);
+        const updated = next.find(g => g.id === curId);
+        if (active && (!updated || active.label !== updated.label || JSON.stringify(active.equipment) !== JSON.stringify(updated.equipment))) {
+          try { await NG.selectGym(RWDB, S, raw, next, updated || { id: "default" }); }
+          catch (err) { return { ok: false, saved: false, reason: "unverified", text: err.message }; }
+        } else if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next).catch(() => false)) return { ok: false, saved: false, stale: true, text: "Your saved gyms changed elsewhere. Nothing changed; try again." };
         let back; try { back = NG.normalize((await RWDB.get("kv", "gymProfiles")) ?? null, known); } catch { back = null; }
         if (!back || JSON.stringify(back) !== JSON.stringify(NG.normalize(next, known))) return { ok: false, saved: false, reason: "unverified", text: "Couldn't confirm the gym change in storage. Check Gym settings." };
         render();
@@ -27608,7 +27792,9 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (!found.length) return { ok: false, saved: false, text: `There's no saved gym called "${c.gymName || "current"}". Saved: ${rows.map(g => g.label).join(", ") || "none"}.` };
       if (found.length > 1) return { ok: false, saved: false, needsInput: true, text: `"${c.gymName}" matches ${found.map(g => g.label).join(", ")}. Which one? Nothing changed.` };
       const gym = found[0];
-      if (c.action === "delete") return await saveGyms(() => NG.remove(raw, gym.id, known), `Deleted the saved gym ${gym.label}.`);
+      if (c.action === "delete") {
+        return await saveGyms(() => NG.remove(raw, gym.id, known), `Deleted the saved gym ${gym.label}.`);
+      }
       if (c.action === "update") {
         return await saveGyms(() => NG.save(raw, { ...gym, label: c.newName || gym.label, equipment: equipment || gym.equipment,
           ...(loads ? { maxLoads: { ...(gym.maxLoads || {}), ...loads } } : {}) }, known), `Updated the gym ${c.newName || gym.label}.`);
@@ -27630,16 +27816,19 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (partial.length > 1) return { ok: false, saved: false, text: `"${c.gymName}" matches ${partial.map(label).join(" and ")}. Which one? Nothing changed.` };
     const match = partial[0];
     if (match.id === curId) return { ok: true, saved: false, text: `${label(match)} is already your active gym. Nothing changed.` };
-    const previous = S.settings.activeGymId;
-    S.settings.activeGymId = match.id;
-    try { await saveState(true); } catch {
-      S.settings.activeGymId = previous;
-      return { ok: false, saved: false, text: "Couldn't save the gym switch on this device. Nothing changed." };
-    }
-    const stored = await RWDB.get("kv", "state").catch(() => null);
-    if (stored?.settings?.activeGymId !== match.id) {
-      S.settings.activeGymId = previous;
-      return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the gym switch in storage. Nothing changed." };
+    if (match.named || S.settings.activeGymLabel || S.settings.defaultGymEquipment !== undefined) {
+      try { await window.RWNamedGyms.selectGym(RWDB, S, rawNamed, rawNamed, match.named ? match : { id: match.id }); }
+      catch (err) { return { ok: false, saved: false, reason: "unverified", text: err.message }; }
+    } else {
+      const prevId = S.settings.activeGymId;
+      S.settings.activeGymId = match.id;
+      try {
+        await saveState(true);
+        if ((await RWDB.get("kv", "state"))?.settings?.activeGymId !== match.id) throw Error("unverified");
+      } catch {
+        S.settings.activeGymId = prevId;
+        return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the gym switch in storage. Check your profile." };
+      }
     }
     render();
     if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
@@ -29211,7 +29400,7 @@ async function askCloudCoach(q) {
     // The question goes back in the box so nothing typed is lost when Coach can't be reached, and the reason stays
     // on screen with Try again. Logging sets, timers and other on-device commands keep working meanwhile.
     restoreDraft = true;
-    coachFailure = {q, message:String(error?.message || "Try again.").slice(0, 240), at:Date.now()};
+    coachFailure = {q, message:String(error?.message || "Try again.").slice(0, 240), status:error?.status ?? null, reason:error?.reason ?? null, code:error?.code ?? null, at:Date.now()};
     if(trace)void coachFullTrace(trace,"Coach displayed reply","result unverified","","Coach request failed; no reply was verified.");
     toast(error.message);
   } finally {
@@ -39878,10 +40067,10 @@ function mountNamedGyms(dialog,workout){
   confirm.onclick=()=>void commit("remove");
   controls();void load();
 }
-function equipmentTodaySheet(){
+function equipmentTodaySheet(initialEquip=null){
   const workout=ACTIVE;
   if(!workout||workout.interval||workout.outdoorRun)return;
-  const current=workout.equipmentToday?.available||[],provider=SERVER.provider;
+  const current=Array.isArray(initialEquip)?confirmedEquipment(initialEquip):(workout.equipmentToday?.available||[]),provider=SERVER.provider;
   const canSuggest=aiReady()&&hasAiConsent(provider)&&window.RWGymEquipmentIdeas;
   const photo=canSuggest?`<details class="card stack"><summary>Suggest equipment from a photo</summary>
     <p class="small mute">Optional. Choose up to six gym photos across angles or one still frame from a clip, without people or personal information. Multiple photos are combined into one preview. Only the image you send goes to ${esc(providerLabel(provider))}; the video and audio stay on this device. No media is added to your workout history.</p>

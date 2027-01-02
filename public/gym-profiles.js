@@ -102,6 +102,32 @@
     if(!loadLimit(gym,exerciseId,basis))throw Error("That saved equipment limit no longer exists.");
     return save(rows,{...gym,loadLimits:gym.loadLimits.filter(row=>row.exerciseId!==exerciseId||row.basis!==basis)},known);
   }
-  const api={normalize,save,remove,mergeBackup,loadLimit,rememberLoadLimit,forgetLoadLimit,maxLoad};
+  // Profile and Coach share the same equipment snapshot and readback contract.
+  async function selectGym(db,state,raw,next,gym){
+    const settings=state.settings||{}, previousId=settings.activeGymId||"default";
+    const original=settings.defaultGymEquipment ?? state.profile?.equipment ?? null;
+    const selection={
+      previousId,previousEquipment:JSON.stringify(state.profile?.equipment),
+      id:gym.id,activeGymLabel:gym.label,
+      defaultGymEquipment:gym.label ? original : undefined,
+      equipment:gym.label ? [...gym.equipment] : original ?? undefined,time:Date.now()
+    };
+    if(!await db.compareAndPutGymProfiles(JSON.stringify(raw),next,selection))
+      throw Error("Gym or equipment changed. Refresh your profile and try again.");
+    const [stored,rows]=await Promise.all([db.get("kv","state"),db.get("kv","gymProfiles")]);
+    if(stored?.settings?.activeGymId!==selection.id || !stored.profile ||
+        stored.settings.activeGymLabel!==selection.activeGymLabel ||
+        JSON.stringify(stored.settings.defaultGymEquipment)!==JSON.stringify(selection.defaultGymEquipment) ||
+        JSON.stringify(stored.profile.equipment)!==JSON.stringify(selection.equipment) ||
+        JSON.stringify(rows)!==JSON.stringify(next))
+      throw Error("Couldn’t confirm the gym and equipment. Reload your profile before starting a workout.");
+    state.settings={...state.settings,activeGymId:selection.id};
+    for(const key of ["activeGymLabel","defaultGymEquipment"]){
+      if(selection[key]===undefined)delete state.settings[key];
+      else state.settings[key]=selection[key];
+    }
+    state.profile={...state.profile,equipment:selection.equipment,profileUpdatedAt:selection.time};
+  }
+  const api={selectGym,normalize,save,remove,mergeBackup,loadLimit,rememberLoadLimit,forgetLoadLimit,maxLoad};
   if(typeof module==="object"&&module.exports)module.exports=api;else root.RWNamedGyms=api;
 })(typeof window==="undefined"?globalThis:window);

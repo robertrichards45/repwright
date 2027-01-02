@@ -668,13 +668,35 @@ window.RWDB = (() => {
         } catch (error) { reject(error); store.transaction.abort(); }
       };
     })),
-    compareAndPutGymProfiles: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+    compareAndPutGymProfiles: (expected,next,selection=null) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("gymProfiles");
       read.onerror=()=>reject(read.error);
       read.onsuccess=()=>{
         if(JSON.stringify(read.result??null)!==expected)return resolve(false);
-        const write=store.put(next,"gymProfiles");
-        write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
+        const write=()=>{
+          const put=store.put(next,"gymProfiles");
+          put.onerror=()=>reject(put.error);put.onsuccess=()=>resolve(true);
+        };
+        if(!selection)return write();
+        // Change the gym and the matching profile in one transaction. Preserve
+        // unrelated edits, including a newer weight or active program.
+        const state=store.get("state");
+        state.onerror=()=>reject(state.error);
+        state.onsuccess=()=>{
+          try {
+            const row=state.result, settings=row?.settings||{};
+            if(!row || (settings.activeGymId||"default")!==selection.previousId ||
+                JSON.stringify(row.profile?.equipment)!==selection.previousEquipment)return resolve(false);
+            row.settings={...settings,activeGymId:selection.id};
+            for(const key of ["activeGymLabel","defaultGymEquipment"]){
+              if(selection[key]===undefined)delete row.settings[key];
+              else row.settings[key]=selection[key];
+            }
+            row.profile={...row.profile,equipment:selection.equipment,profileUpdatedAt:selection.time};
+            store.put(row,"state");
+            write();
+          } catch(error){reject(error);store.transaction.abort();}
+        };
       };
     })),
     compareAndPutWorkoutTargets: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
