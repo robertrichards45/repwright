@@ -58,3 +58,23 @@ test("bad repair plans leave the source and regression tests untouched",async t=
    assert.equal(fs.existsSync(path.join(dir,regressionTest)),false);
  }
 });
+
+test("bounded excerpts keep interior matches, late markers and module API together",async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"repair-anchors-"));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const gap=" ".repeat(16000);
+ const source=gap+"first_target"+gap+"memory ".repeat(35)+gap+"session_last"+gap+"const api={importantExport};"+gap;
+ fs.writeFileSync(path.join(dir,"coach-memory-store.js"),source);
+ for(const args of [["init","-q"],["add","."]])execFileSync("git",args,{cwd:dir});
+ let prompt="";
+ const run=createOpenAIPatchStrategy({apiKey:"fixture",fetchFn:async(_,options)=>{
+  prompt=JSON.parse(options.body).input;
+  return {ok:true,json:async()=>({output_text:JSON.stringify({apply:false})})};
+ }});
+ await run({repoRoot:dir,job:{feature:"memory",code:"first_target"},safeRepoPath});
+ const excerpt=prompt.split("FILE coach-memory-store.js\n")[1];
+ assert.ok(excerpt?.includes("first_target"));
+ assert.ok(excerpt.includes("session_last"));
+ assert.ok(excerpt.includes("const api={importantExport}"));
+ assert.ok(excerpt.length<=6500);
+});

@@ -223,29 +223,32 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     const tracked = [...new Set([...priority, ...allTracked])];
     const domainFiles = new Set(tracked);
     const context = [];
-    const relevantWindows = (rel, source) => {
-      if (source.length <= 12000) return source;
-      if (equipmentJob && rel === "public/app.js") {
-        const anchors = ['if (c.tool === "gym")', "function coachGearToday(", "function proposeEquip(", "function applyWorkoutProposal("];
-        const excerpts = anchors.map(key => source.indexOf(key)).filter(i => i >= 0).map(i => source.slice(Math.max(0,i-100), i+3900));
-        if (excerpts.length) return excerpts.join("\n/* separate excerpt */\n");
-      }
+    const relevantWindows = (rel, source, limit) => {
+      if (source.length <= limit) return source;
       const markers = rel === "public/app.js"
-        ? ["function coachSystem", "function coachHistoricalEvidence", "const COACH_RECENT_SESSION_LIMIT", "function coachAppSnapshot", "function coachConversationState"]
-        : [String(job.code || ""), "memory", "context", "history", "session"];
+        ? (equipmentJob ? ['if (c.tool === "gym")', "function coachGearToday(", "function proposeEquip(", "function applyWorkoutProposal("]
+          : ["function coachSystem", "function coachHistoricalEvidence", "const COACH_RECENT_SESSION_LIMIT", "function coachAppSnapshot", "function coachConversationState"])
+        : [equipmentJob && "beyondrep_gym", String(job.code || ""), "memory", "context", "history", "session"];
       if (uxJob) markers.push("weekChip", "touch", "min-height", "overflow", "aria-");
-      const starts = new Set([0]);
-      for (const marker of markers) {
-        if (!marker) continue;
-        let from = 0;
-        while (starts.size < 12) {
-          const at = source.indexOf(marker, from);
-          if (at < 0) break;
-          starts.add(Math.max(0, at - 5000));
-          from = at + marker.length;
+      // Budget around actual offsets. Give each distinct marker a turn before
+      // spending remaining space on repeated occurrences of a common word.
+      const matches = markers.filter(Boolean).map(key => ({key,at:source.indexOf(key)}));
+      const offsets = new Set([0]);
+      while (offsets.size < 12 && matches.some(m => m.at >= 0)) {
+        for (const m of matches) {
+          if (m.at < 0 || offsets.size >= 12) continue;
+          offsets.add(m.at);
+          m.at = source.indexOf(m.key, m.at + Math.max(m.key.length, 900));
         }
       }
-      return [...starts].sort((a, b) => a - b).map(start => source.slice(start, start + 9000)).join("\n/* relevant source window */\n").slice(0, 36000);
+      const apiAt = Math.max(source.lastIndexOf("const api = {"), source.lastIndexOf("const api={"));
+      const tail = apiAt >= 0 ? source.slice(apiAt, apiAt + Math.min(2600, Math.floor(limit / 2))) : source.slice(-Math.min(1000, Math.floor(limit / 3)));
+      const gap = "\n/* excerpt */\n", end = "\n/* module API */\n" + tail;
+      const size = Math.floor((limit - end.length - gap.length * (offsets.size - 1)) / offsets.size);
+      return [...offsets].sort((a,b) => a-b).map(at => {
+        const start = Math.max(0, Math.min(at - Math.min(160, Math.floor(size / 3)), source.length - size));
+        return source.slice(start, start + size);
+      }).join(gap) + end;
     };
     for (const rel of tracked) {
       const target = safePath(repoRoot, rel);
@@ -254,15 +257,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
       const remaining = 60000 - context.join("\n\n").length - rel.length - 10;
       if (remaining < 1500) break;
       const limit = Math.min(remaining, rel === "public/app.js" ? 16500 : 6500);
-      const excerpt = relevantWindows(rel, text);
-      const anchor = equipmentJob && rel === "public/coach-unified-tools.js" ? text.indexOf("beyondrep_gym") : -1;
-      const body = anchor >= 0 ? text.slice(Math.max(0,anchor-200)) : excerpt;
-      const parts = body.split("\n/* relevant source window */\n");
-      // Keep the actual export object visible even in large browser modules.
-      const apiAt = Math.max(text.lastIndexOf("const api = {"), text.lastIndexOf("const api={"));
-      const tail = apiAt >= 0 ? text.slice(apiAt, apiAt + Math.min(2600, Math.floor(limit / 2))) : text.slice(-1000);
-      const sample = parts.map(part => part.slice(0,Math.floor((limit-tail.length-100)/parts.length))).join("\n/* excerpt */\n");
-      context.push(`FILE ${rel}\n${body.length <= limit ? body : (sample.slice(0,limit-tail.length-32)+"\n/* module API */\n"+tail)}`);
+      context.push(`FILE ${rel}\n${relevantWindows(rel, text, limit)}`);
     }
     const schema = {
       type: "json_schema", name: "autonomous_repair_patch", strict: true,
