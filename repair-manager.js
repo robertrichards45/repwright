@@ -190,6 +190,13 @@ function createGitHubRepairAdapter({
       if (!res.ok) return res;
       return { ok: true, commentUrl: res.data?.html_url || null };
     },
+    async issueState(issueNumber) {
+      const n = Number(issueNumber);
+      if (!Number.isSafeInteger(n) || n <= 0) return null;
+      const res = await gh("GET", `/issues/${n}`);
+      if (!res.ok || res.data?.number !== n || res.data.pull_request) return null;
+      return res.data.state;
+    },
     async removeIssueLabel({ issueNumber, label }) {
       const n = Number(issueNumber);
       if (!Number.isSafeInteger(n) || n <= 0 || !/^[A-Za-z0-9_.-]{1,64}$/.test(String(label || ""))) return { ok: false, error: "Invalid issue label." };
@@ -301,9 +308,9 @@ function createGitHubRepairAdapter({
     },
     async listFailedRepairIssues({ limit = 50 } = {}) {
       const perPage = Math.min(Math.max(1, Number(limit) || 50), 100);
-      const res = await gh("GET", `/issues?state=all&labels=autonomous-repair-failed&per_page=${perPage}`);
+      const res = await gh("GET", `/issues?state=open&labels=autonomous-repair-failed&per_page=${perPage}`);
       if (!res.ok) return null;
-      return (Array.isArray(res.data) ? res.data : []).map(issue => ({ number: issue.number, url: issue.html_url || "", title: issue.title || "" }));
+      return (Array.isArray(res.data) ? res.data : []).filter(issue => issue.state === "open" && !issue.pull_request).map(issue => ({ number: issue.number, url: issue.html_url || "", title: issue.title || "" }));
     },
   };
 }
@@ -365,6 +372,25 @@ function createRepairPipeline(dir, {
 
   async function dispatchOnce(job, payload) {
     if (job.dispatchRequestPending) return { ok: false, error: "Dispatch acceptance is unconfirmed; inspect GitHub before retrying." };
+    // A cached failure or delayed webhook must not resurrect a closed issue.
+    // Check before clearing labels, recording an attempt or spending provider budget.
+    if (job.issueNumber && typeof gh.issueState === "function") {
+      let state;
+      try { state = await gh.issueState(job.issueNumber); } catch { state = null; }
+      if (state === "closed") {
+        job.state = "historical_only";
+        job.updatedAt = now();
+        const message = "Linked GitHub issue is closed. No repair was sent or verified.";
+        pushHistory(job, job.state, message);
+        save();
+        return { ok: false, error: message };
+      }
+      if (state !== "open") return { ok: false, error: "Cannot verify the linked GitHub issue is open. No repair was sent." };
+    }
+    if (job.state === "failed" && job.issueNumber && typeof gh.removeIssueLabel === "function") {
+      const removed = await gh.removeIssueLabel({ issueNumber: job.issueNumber, label: "autonomous-repair-failed" }).catch(() => null);
+      if (!removed?.ok && removed?.status !== 404) return { ok: false, error: "Cannot clear the previous failure marker. No repair was sent." };
+    }
     job.dispatchRequestPending = true;
     if (!save()) { delete job.dispatchRequestPending; return { ok: false, error: "Repair ledger unavailable." }; }
     let result;
@@ -1183,7 +1209,7 @@ function createRepairPipeline(dir, {
       const s = load();
       for (const issue of failedRepairIssues) {
         const job = Object.values(s.jobs).find(candidate => Number(candidate.issueNumber) === Number(issue.number));
-        if (!job || ["monitoring", "resolved", "deployed", "rolled_back", "paused", "cancelled", "escalation_required"].includes(job.state)) continue;
+        if (!job || issue.state === "closed" || ["monitoring", "resolved", "deployed", "rolled_back", "paused", "cancelled", "escalation_required", "historical_only"].includes(job.state)) continue;
         job.state = "failed";
         job.deploymentStatus = "pending";
         job.failedAt = now();
@@ -1243,9 +1269,6 @@ function createRepairPipeline(dir, {
       .slice(0, max);
     const results = [];
     for (const job of candidates) {
-      if (job.state === "failed" && job.issueNumber && typeof gh.removeIssueLabel === "function") {
-        await gh.removeIssueLabel({ issueNumber: job.issueNumber, label: "autonomous-repair-failed" }).catch(() => {});
-      }
       const result = await submitDeveloperIssue({
         jobId: job.id,
         title: job.label || job.id,

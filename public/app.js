@@ -27508,9 +27508,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     // Read only: what's confirmed for the running workout. It used to fall through to switch and change the gym.
     if (c.action === "today_equipment") return { ok: true, saved: false, text: coachEquipmentReadback("workout", ACTIVE) };
     if (c.action === "set_today_equipment" && typeof coachGearToday === "function") {
+      const workout = ACTIVE;
+      const prior = window.__rwProposal;
       await coachGearToday(null, { gear: c.equipment });
+      if (workout) {
+        const proposal = window.__rwProposal;
+        if (ACTIVE !== workout || !proposal || proposal === prior || proposal.workout !== workout.id ||
+            !proposal.equipmentToday || !document.querySelector('#sheet [data-act="propAccept"]')) {
+          return { ok: false, saved: false, text: "I couldn’t verify the equipment preview. Check the current workout before retrying." };
+        }
+        return { ok: true, saved: false, pending: true, text: "Review the equipment changes for this workout only. Your saved plan stays unchanged." };
+      }
       render();
-      if (ACTIVE) return { ok: true, saved: false, pending: true, text: `Prepared today's workout adjustment for available equipment (${c.equipment.join(", ")}). Review before accepting.` };
       return reviewed(`Prepared today's equipment options (${c.equipment.join(", ")}).`);
     }
     if (["create", "update", "delete", "remove_equipment_limit"].includes(c.action)) {
@@ -34542,7 +34551,12 @@ async function coachNoOutdoorPick(q, asked, pick) {
 // planned workout starts with it offered, or a short Workout for today uses it. The program never changes.
 async function coachGearToday(q, {gear}) {
   const names = gear.filter(k => k !== "bw").map(k => RW.EQUIP[k]).join(", ") || "bodyweight";
-  if (ACTIVE) { await coachPost(q, `Here’s this workout using only ${names.toLowerCase()}. Review it; nothing changes until you accept.`); return showProposal(proposeEquip([], "custom", gear)); }
+  if (ACTIVE) {
+    const workout = ACTIVE;
+    await coachPost(q, `Here’s this workout using only ${names.toLowerCase()}. Review it; nothing changes until you accept.`);
+    if (ACTIVE !== workout) return;
+    return showProposal(proposeEquip([], "custom", gear));
+  }
   const p = prog(), nx = p && !S.pause ? nextPlanned(p) : null, planned = nx && nx.inDays === 0 ? nx : null;
   return coachAsk(q, planned ? `Got it, only ${names.toLowerCase()} today. I can start ${planned.day.name} and show you a version that uses only that, or make a short workout with it. Your program stays as planned.`
     : `Got it, only ${names.toLowerCase()} today. You have no planned workout left today, so I can make a short workout with it.`,

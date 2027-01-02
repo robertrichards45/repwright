@@ -425,7 +425,7 @@
     {
       type: "function",
       name: "beyondrep_gym",
-      description: "List, switch, create, update, or delete saved gym environments, set available equipment for today's workout only, or record/remove an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
+      description: "Manage gyms and load limits. set_today_equipment affects only this workout. For saved plans use beyondrep_plan_edit. Stop if the user declines more discussion.",
       parameters: {
         type: "object",
         properties: {

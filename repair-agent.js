@@ -218,35 +218,46 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
         : memoryJob
           ? ["server.js", "coach-memory-store.js", "coach-memory-routes.js", "public/coach-memory.js", "public/coach-memory-engine.js", "public/coach-longitudinal.js", "public/app.js"]
           : ["server.js", "public/coach-actions.js", "public/coach-intent.js", "public/coach-unified-tools.js", "public/coach-capabilities.js", "public/app.js", "autonomous-coach-loop.js", "autonomous-virtual-customers.js"];
-    const priority = [...(job.regressionTest ? [job.regressionTest] : []), ...(uxJob ? ["public/index.html", "public/design-forged.css", "public/design-premium.css"] : []), ...domainPriority];
+    const equipmentJob = /equipment|gym/i.test(jobText);
+    const priority = [...(job.regressionTest ? [job.regressionTest] : []), ...(uxJob ? ["public/index.html", "public/design-forged.css", "public/design-premium.css"] : []), ...(equipmentJob ? ["public/app.js","public/coach-unified-tools.js","public/gym-profiles.js"] : []), ...domainPriority];
     const tracked = [...new Set([...priority, ...allTracked])];
     const domainFiles = new Set(tracked);
     const context = [];
-    const relevantWindows = (rel, source) => {
-      if (source.length <= 12000) return source;
+    const relevantWindows = (rel, source, limit) => {
+      if (source.length <= limit) return source;
       const markers = rel === "public/app.js"
-        ? ["function coachSystem", "function coachHistoricalEvidence", "const COACH_RECENT_SESSION_LIMIT", "function coachAppSnapshot", "function coachConversationState"]
-        : [String(job.code || ""), "memory", "context", "history", "session"];
+        ? (equipmentJob ? ['if (c.tool === "gym")', "function coachGearToday(", "function proposeEquip(", "function applyWorkoutProposal("]
+          : ["function coachSystem", "function coachHistoricalEvidence", "const COACH_RECENT_SESSION_LIMIT", "function coachAppSnapshot", "function coachConversationState"])
+        : [equipmentJob && "beyondrep_gym", String(job.code || ""), "memory", "context", "history", "session"];
       if (uxJob) markers.push("weekChip", "touch", "min-height", "overflow", "aria-");
-      const starts = new Set([0]);
-      for (const marker of markers) {
-        if (!marker) continue;
-        let from = 0;
-        while (starts.size < 12) {
-          const at = source.indexOf(marker, from);
-          if (at < 0) break;
-          starts.add(Math.max(0, at - 5000));
-          from = at + marker.length;
+      // Budget around actual offsets. Give each distinct marker a turn before
+      // spending remaining space on repeated occurrences of a common word.
+      const matches = markers.filter(Boolean).map(key => ({key,at:source.indexOf(key)}));
+      const offsets = new Set([0]);
+      while (offsets.size < 12 && matches.some(m => m.at >= 0)) {
+        for (const m of matches) {
+          if (m.at < 0 || offsets.size >= 12) continue;
+          offsets.add(m.at);
+          m.at = source.indexOf(m.key, m.at + Math.max(m.key.length, 900));
         }
       }
-      return [...starts].sort((a, b) => a - b).map(start => source.slice(start, start + 9000)).join("\n/* relevant source window */\n").slice(0, 36000);
+      const apiAt = Math.max(source.lastIndexOf("const api = {"), source.lastIndexOf("const api={"));
+      const tail = apiAt >= 0 ? source.slice(apiAt, apiAt + Math.min(2600, Math.floor(limit / 2))) : source.slice(-Math.min(1000, Math.floor(limit / 3)));
+      const gap = "\n/* excerpt */\n", end = "\n/* module API */\n" + tail;
+      const size = Math.floor((limit - end.length - gap.length * (offsets.size - 1)) / offsets.size);
+      return [...offsets].sort((a,b) => a-b).map(at => {
+        const start = Math.max(0, Math.min(at - Math.min(160, Math.floor(size / 3)), source.length - size));
+        return source.slice(start, start + size);
+      }).join(gap) + end;
     };
     for (const rel of tracked) {
       const target = safePath(repoRoot, rel);
       if (!target || !fs.existsSync(target.abs)) continue;
       const text = fs.readFileSync(target.abs, "utf8");
-      context.push(`FILE ${rel}\n${relevantWindows(rel, text)}`);
-      if (context.join("\n").length > 60000) break;
+      const remaining = 60000 - context.join("\n\n").length - rel.length - 10;
+      if (remaining < 1500) break;
+      const limit = Math.min(remaining, rel === "public/app.js" ? 16500 : 6500);
+      context.push(`FILE ${rel}\n${relevantWindows(rel, text, limit)}`);
     }
     const schema = {
       type: "json_schema", name: "autonomous_repair_patch", strict: true,
@@ -261,7 +272,7 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
     const response = await fetchFn("https://api.openai.com/v1/responses", {
       method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({ model, store: false, max_output_tokens: 5000,
-        instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Regression tests run in CI with no AI provider or network, so a test must check deterministic code (planner, validator, structured tool, prompt or guidance builder), never live model output. Never add hardcoded phrase-matching regexes to public/coach-actions.js or public/coach-intent.js (Natural Language Architecture Compliance must pass with zero new findings); fix the underlying structured tool, planner, validation, or AI guidance instead. Work only on low-risk application code. Return one complete JSON object. Represent the repair as at most 8 exact search-and-replace operations; each search must match exactly once in the current file. regressionTest must be only a repository-relative path beginning with test/ (for example test/coach-memory.test.cjs), never test source code. If a preferred regression test is supplied and that file does not exist, use that exact path, set its operation search to an empty string, and provide a real test body that imports the repaired module and fails against the current code. If the file exists, update it with an assertion that fails against the current defective behavior. Use only Node's built-in node:test, node:assert/strict, node:fs and node:path APIs; do not use unimported Mocha/Jest globals. In a .cjs test use require(), never top-level import syntax. For UI repairs, read HTML/CSS with fs.readFileSync in the regression test; never require() or import a .css or .html file as JavaScript. The regressionTest file must be included in operations. The test must exercise the repaired behavior, not assert a constant, skip, weaken an existing requirement, or alter the test runner. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data, package/test-runner configuration, or unrelated files. Preserve all unrelated existing tests. If the evidence is insufficient, set apply=false and return an empty operations array.",
+        instructions: "You are an authorized BeyondRep routine repair agent. Find the underlying cause, not a phrase-specific workaround. Regression tests run in CI with no AI provider or network, so a test must check deterministic code (planner, validator, structured tool, prompt or guidance builder), never live model output. Never add hardcoded phrase-matching regexes to public/coach-actions.js or public/coach-intent.js (Natural Language Architecture Compliance must pass with zero new findings); fix the underlying structured tool, planner, validation, or AI guidance instead. Work only on low-risk application code. Return one complete JSON object. Represent the repair as at most 8 exact search-and-replace operations; each search must match exactly once in the current file. regressionTest must be only a repository-relative path beginning with test/ (for example test/coach-memory.test.cjs), never test source code. If a preferred regression test is supplied and that file does not exist, use that exact path, set its operation search to an empty string, and provide a real test body that imports the repaired module and fails against the current code. If the file exists, update it with an assertion that fails against the current defective behavior. Use only exported functions shown in module API excerpts. Never invent a function or test an internal helper as an export. Use only Node's built-in node:test, node:assert/strict, node:fs and node:path APIs; do not use unimported Mocha/Jest globals. In a .cjs test use require(), never top-level import syntax. For UI repairs, read HTML/CSS with fs.readFileSync in the regression test; never require() or import a .css or .html file as JavaScript. The regressionTest file must be included in operations. The test must exercise the repaired behavior, not assert a constant, skip, weaken an existing requirement, or alter the test runner. Do not touch secrets, credentials, deployment config, native files, billing, privacy, auth, destructive data, package/test-runner configuration, or unrelated files. Preserve all unrelated existing tests. If the evidence is insufficient, set apply=false and return an empty operations array.",
         input: `SANITIZED REPAIR JOB\ncode: ${String(job.code || "app.error")}\nfeature: ${String(job.feature || "app")}\nlabel: ${String(job.label || "") }\nroot cause evidence: ${String(job.rootCause || "") }\npreferred regression test: ${String(job.regressionTest || "none")}\n\nREPOSITORY CONTEXT\n${context.join("\n\n")}`,
         text: { format: schema },
       }),
@@ -318,12 +329,31 @@ function createOpenAIPatchStrategy({ apiKey = "", fetchFn = typeof fetch === "fu
         const exists = fs.existsSync(target.abs);
         if (!exists && !(target.rel.startsWith("test/") && operation.search === "")) throw new Error("missing target");
         const current = staged.has(target.rel) ? staged.get(target.rel) : exists ? fs.readFileSync(target.abs, "utf8") : "";
+        if (!operation.search && (exists || staged.has(target.rel))) throw new Error("empty search cannot overwrite " + target.rel);
         if (operation.search) {
           const matches = current.split(operation.search).length - 1;
           if (matches !== 1) throw new Error(`search for ${target.rel} matched ${matches} times`);
         }
-        staged.set(target.rel, operation.search ? current.replace(operation.search, operation.replace) : operation.replace);
+        staged.set(target.rel, operation.search ? current.replace(operation.search, () => operation.replace) : operation.replace);
         touched.add(target.rel);
+      }
+      // Reject broken generated JavaScript before any file is written.
+      for (const [rel, content] of staged) {
+        if (/\.[cm]?js$/.test(rel)) {
+          if (rel === result.regressionTest && rel.endsWith(".cjs")) {
+            for (const name of ["describe","it","beforeEach","afterEach","before","after","expect"]) {
+              const used = new RegExp("(?:^|[;{}\\n])\\s*" + name + "\\s*\\(").test(content);
+              const declared = new RegExp("\\b(?:const|let|var|function)\\s+(?:\\{[^}]*\\b)?" + name + "\\b").test(content);
+              if (used && !declared) throw new Error(rel + ": unbound " + name + ". Import from node:test or use node:assert/strict.");
+            }
+          }
+          const moduleMode = rel.endsWith(".mjs") || (/\.js$/.test(rel) && /^(?:import |export )/m.test(content));
+          try { execFileSync(process.execPath, ["--check", "--input-type=" + (moduleMode ? "module" : "commonjs")], { input: content, stdio: ["pipe","ignore","pipe"], timeout: 10000 }); }
+          catch (err) {
+            const reason = String(err.stderr || "").match(/SyntaxError:[^\n]*/)?.[0] || "syntax check unavailable";
+            throw new Error(rel + ": " + reason);
+          }
+        }
       }
       for (const [rel, content] of staged) {
         const target = safePath(repoRoot, rel);
@@ -437,7 +467,7 @@ async function runAutomatedRepairAgent({
       auditLog.push({ step: "repair_patch_retry", reason: String(patchRes?.error || "patch plan rejected").slice(0, 240) });
       patchRes = await patchStrategy({
         repoRoot,
-        job: { ...job, rootCause: `${String(job.rootCause || rootCause).slice(0, 1600)} Previous patch plan was rejected by exact-match validation. Re-read the current files and return a new bounded plan using exact current source text; do not assume any first attempt was applied.` },
+        job: { ...job, rootCause: `${String(job.rootCause || rootCause).slice(0, 1600)} Previous patch plan was rejected. ${String(patchRes?.error || "Validation failed").slice(0, 270)} Re-read the current files and return a new bounded plan using exact current source text; do not assume any first attempt was applied.` },
         safeRepoPath,
       });
     }
