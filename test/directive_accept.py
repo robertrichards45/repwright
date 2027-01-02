@@ -42,6 +42,10 @@ async def main():
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.wait_for_function("()=>{const d=document.querySelector('.train-more');if(d)d.open=true;return !!d}"); await page.get_by_role("button",name="Guided Coach options",exact=True).click()
+        # Questions are off by default. This journey explicitly exercises mid-workout feedback.
+        await expect(page.locator("#guideEffort")).not_to_be_checked()
+        await expect(page.locator("#guideEachSetFeedback")).not_to_be_checked()
+        await page.locator("#guideEffort").check()
         await page.locator("#guideStart").click()
         async def coach_turn(words):
             await page.locator("#liveCoachText").fill(words)

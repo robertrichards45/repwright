@@ -216,3 +216,100 @@ test("long-press drag prevents native touchmove scrolling only once active, and 
   assert.match(custSrc, /data-dash-grip\s+data-no-swipe/);
 });
 
+test("unified 2D Home drag lets any card (including steps and progress) move across primary and secondary columns", async () => {
+  const h = createHarness();
+  const handlers = {};
+  const makeCard = (key, left, top) => {
+    const classes = new Set();
+    return {
+      style: { cssText: "" },
+      isConnected: true,
+      dataset: { todayCard: key },
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+        has: c => classes.has(c),
+      },
+      closest(sel) { return sel === "[data-today-card]" ? this : null; },
+      getBoundingClientRect: () => ({ left, top, width: 340, height: 120 }),
+      setPointerCapture() {},
+      hasPointerCapture: () => false,
+      releasePointerCapture() {},
+    };
+  };
+  // 2-column desktop layout: workout & coach on left (x=20), steps & progress on right (x=400)
+  const rows = [
+    makeCard("workout", 20, 20),
+    makeCard("coach", 20, 160),
+    makeCard("steps", 400, 20),
+    makeCard("progress", 400, 160),
+  ];
+  const root = {
+    isConnected: true,
+    querySelectorAll: () => rows,
+    addEventListener: (type, fn) => { handlers[type] = fn; },
+  };
+  h.api.bindHomeCardDrag(root, {
+    selector: "[data-today-card]",
+    attr: "todayCard",
+    gripSelector: "[data-home-grip]",
+    gripOnly: false,
+    getKeys: () => h.api.todayLayout().allOrder,
+    commit: next => h.api.saveDraggedTodayLayout("all", next),
+  });
+
+  // Drag progress (right column, bottom) diagonally onto workout (left column, top)
+  handlers.pointerdown({ isPrimary: true, button: 0, pointerId: 7, pointerType: "mouse", clientX: 500, clientY: 220, target: rows[3] });
+  handlers.pointermove({ isPrimary: true, button: 0, pointerId: 7, pointerType: "mouse", clientX: 120, clientY: 70, target: rows[3] });
+  assert.equal(rows[0].classList.has("today-drop-target"), true, "destination card in left column must highlight as drop target");
+  handlers.pointerup({ isPrimary: true, button: 0, pointerId: 7, pointerType: "mouse", clientX: 120, clientY: 70, target: rows[3] });
+  await Promise.resolve();
+
+  assert.equal(h.getSaves(), 1);
+  const all = h.api.todayLayout().allOrder;
+  assert.ok(all.indexOf("progress") < all.indexOf("workout"), "progress must now sit before workout across the unified Home layout");
+  assert.equal(h.S.settings.dashboardLayout.order[0], "progress", "secondary order stays synced");
+
+  // Coach structured setting validates allOrder too
+  const coachAll = U.checkSetting("dashboardLayout", {
+    order: ["progress", "recovery"],
+    hidden: ["travel"],
+    allOrder: ["steps", "progress", "workout", "coach"],
+  });
+  assert.equal(coachAll.ok, true);
+  assert.deepEqual(coachAll.value.allOrder.slice(0, 4), ["steps", "progress", "workout", "coach"]);
+});
+
+
+
+test("hiding and restoring a card preserves the full cross-column drag order", () => {
+  const { S, api } = createHarness({ allOrder: ["progress", "workout", "coach", "steps"], hidden: [] });
+  const before = api.todayLayout().allOrder;
+  const start = src.indexOf('dlg.addEventListener("change"', src.indexOf("function openDashboardCustomizer"));
+  const end = src.indexOf('dlg.addEventListener("click"', start);
+  let change;
+  Function("S", "saveState", "render", "dlg", logic + "\n" + src.slice(start, end))(
+    S, async () => {}, () => {}, { addEventListener: (_, cb) => { change = cb; } }
+  );
+  for (const checked of [false, true]) {
+    change({ target: { dataset: { dashVis: "progress" }, checked } });
+    assert.equal(api.todayLayout().hidden.includes("progress"), !checked);
+    assert.deepEqual(api.todayLayout().allOrder, before);
+  }
+});
+
+test("late goal and reminder cards keep their positions before Workout and Coach", () => {
+  const { api } = createHarness({allOrder: ["goals", "workout", "reminders", "coach", "progress"]});
+  const start = src.indexOf("const splitCards = (cardMap");
+  const end = src.indexOf("if (imp && !SESS.length", start);
+  const split = Function("S", "layout", "esc", logic + "\nconst allLabels = {};\n" + src.slice(start, end) + ";return splitCards;")(
+    {settings:{}}, api.todayLayout(), String
+  );
+  const parts = split({
+    goals: '<div id="fitnessGoalToday"></div>', reminders: '<div id="workoutReminderHost"></div>',
+    workout: "<section>Workout</section>", coach: "<section>Coach</section>", progress: "<section>Progress</section>"
+  });
+  const cards = [...(parts.primary + parts.secondary).matchAll(/data-today-card="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(cards, ["goals", "workout", "reminders", "coach", "progress"]);
+});

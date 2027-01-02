@@ -84,7 +84,7 @@ function defaultPrescriptionFor(x) {
 }
 
 /* ================= state ================= */
-const SETTINGS0 = {coachAutoApply:true, workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, restVoice:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {coachAutoApply:true, workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, restVoice:false, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const PREVIOUS_RELEASE=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -746,8 +746,8 @@ let restVoiceAt=0;
 function native(msg) {
   try {
     if(!window.ReactNativeWebView)return false;
-    // Every rest timer asks the iPhone app for Coach's spoken "rest is over" (Settings › Logger can turn it off).
-    if(msg.type==="restStart")msg={...msg,voice:S.settings.restVoice!==false,...(ownsForegroundRest()?{foregroundVoice:true}:{})};
+    // Only request a spoken rest alert when enabled in Settings › Logger.
+    if(msg.type==="restStart")msg={...msg,voice:phoneRestEnabled(),...(ownsForegroundRest()?{foregroundVoice:true}:{})};
     if(msg.type==="restStart"||msg.type==="restCancel")restVoiceAt=0;   // until the app answers for the new rest
     if(msg.type==="guidedListen")stopCompletedRecapSpeech();
     if(appLoaded&&["guidedListen","guidedCue"].includes(msg.type))stopCoachWakeBridge();
@@ -2107,14 +2107,14 @@ async function handleWatchCoachRequest(detail) {
   const workoutId = String(ACTIVE?.id || ""), reviewKey = workoutId ? String(watchSummary().live?.key || "") : "";
   const canAct = (expectedReview=null) =>
     chatScope !== "chat:locked" && coachChatKey() === chatScope && appLoaded && !document.hidden &&
-    Number.isFinite(detail.at) && Math.abs(Date.now() - detail.at) <= 20000 &&
+    Number.isFinite(detail.at) && Math.abs(Date.now() - detail.at) < 20000 &&
     !S.settings.coachMicMuted && !coachBusy && !coachChangeBusy && pendingCoachChange() === expectedReview &&
     !coachChangeQuestion && !coachToolQueue && !$("#sheet") && !nativeGuidedCaptureId &&
     String(ACTIVE?.id || "") === workoutId &&
     (workoutId ? detail.workoutId === workoutId && detail.key === reviewKey && String(watchSummary().live?.key || "") === reviewKey : !detail.workoutId);
   const current = () => canAct();
   const canRead = () => {
-    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) >= 20000 ||
         coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion || coachToolQueue || $("#sheet")) return false;
     if (!detail.workoutId) return true;
     const live = watchSummary().live;
@@ -3120,10 +3120,25 @@ const TODAY_DEFAULT_CARDS = Object.freeze([
   ["phases", "Planned workout phases"],
   ["progress", "Training this week"],
 ]);
+const TODAY_ALL_CARDS = Object.freeze([
+  ["resume", "Saved workout"],
+  ["workout", "Today's workout"],
+  ["missed", "Missed workout"],
+  ["setup", "Setup checklist"],
+  ["coach", "Coach"],
+  ["event", "Upcoming event"],
+  ["update", "App update"],
+  ["steps", "Apple Health steps"],
+  ...TODAY_DEFAULT_CARDS,
+  ["release", "What's new"],
+  ["music", "Workout music"],
+]);
+const TODAY_PRIMARY_DEFAULT_SET = new Set(["resume", "workout", "missed", "setup", "coach", "event", "update"]);
 let todayOrganizeMode = false;
 function todayLayout() {
   const defaults = TODAY_DEFAULT_CARDS.map(([id]) => id);
   const primaryDefaults = TODAY_PRIMARY_CARDS.map(([id]) => id);
+  const allDefaults = TODAY_ALL_CARDS.map(([id]) => id);
   const saved = S.settings?.dashboardLayout;
   const order = Array.isArray(saved?.order)
     ? [...new Set(saved.order.filter(id => defaults.includes(id)))].concat(defaults.filter(id => !saved.order.includes(id)))
@@ -3133,7 +3148,11 @@ function todayLayout() {
   const primaryOrder = Array.isArray(saved?.primaryOrder)
     ? [...new Set(saved.primaryOrder.filter(id => primaryDefaults.includes(id)))].concat(primaryDefaults.filter(id => !saved.primaryOrder.includes(id)))
     : primaryDefaults.slice();
-  return { order, hidden, primaryOrder };
+  const derivedAll = ["resume", primaryOrder[0], "missed", "setup", primaryOrder[1], "event", "update", "steps", ...order, "release", "music"];
+  const allOrder = Array.isArray(saved?.allOrder)
+    ? [...new Set(saved.allOrder.filter(id => allDefaults.includes(id)))].concat(derivedAll.filter(id => !saved.allOrder.includes(id)))
+    : derivedAll;
+  return { order, hidden, primaryOrder, allOrder };
 }
 function mergeVisibleTodayOrder(fullOrder, visibleOrder) {
   const visSet = new Set(visibleOrder);
@@ -3172,7 +3191,11 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
     if (!d.active) return;
     suppressUntil = performance.now() + 400;
     if (d.el.hasPointerCapture?.(d.id)) d.el.releasePointerCapture(d.id);
-    d.rows.forEach((row, i) => { row.style.cssText = d.styles[i]; row.classList?.remove("today-card-dragging"); });
+    d.rows.forEach((row, i) => {
+      row.style.cssText = d.styles[i];
+      row.classList?.remove("today-card-dragging");
+      row.classList?.remove("today-drop-target");
+    });
     if (!save || !root.isConnected || !d.el.isConnected || d.from === d.to) return;
     const keys = d.keys.slice();
     keys.splice(d.to, 0, keys.splice(d.from, 1)[0]);
@@ -3198,14 +3221,16 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
     const from = rows.indexOf(el);
     if (from < 0 || rows.length < 2) return;
     const keys = rows.map(r => r.dataset[attr]);
+    const boxes = rows.map(row => row.getBoundingClientRect());
+    const singleCol = boxes.every(b => Math.abs(b.left - boxes[0].left) < 40);
     const d = drag = { el, rows, keys, from, to: from, id: e.pointerId, x: e.clientX, y: e.clientY,
-      styles: rows.map(row => row.style.cssText), boxes: rows.map(row => row.getBoundingClientRect()) };
+      styles: rows.map(row => row.style.cssText), boxes, singleCol };
     d.activate = () => {
       if (!el.isConnected || drag !== d) return finish(false);
       d.active = true;
       el.setPointerCapture?.(d.id);
       el.classList?.add("today-card-dragging");
-      Object.assign(el.style, { position: "relative", zIndex: "6", opacity: "0.9", outline: "2px solid currentColor", borderRadius: "14px", cursor: "grabbing", touchAction: "none" });
+      Object.assign(el.style, { position: "relative", zIndex: "20", opacity: "0.9", outline: "2px solid currentColor", borderRadius: "14px", cursor: "grabbing", touchAction: "none" });
       if (e.pointerType !== "mouse" && typeof haptic === "function") try { haptic("selection"); } catch {}
     };
     if (e.pointerType !== "mouse" && !onGrip) d.timer = setTimeout(d.activate, 350);
@@ -3213,21 +3238,32 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
   root.addEventListener("pointermove", e => {
     const d = drag;
     if (!d || e.pointerId !== d.id) return;
-    const delta = e.clientY - d.y;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (!d.active) {
-      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 7) return;
+      if (Math.hypot(dx, dy) < 7) return;
       if (d.timer) return finish(false);
       d.activate();
     }
-    const centers = d.boxes.map(b => b.top + b.height / 2);
-    const pos = Math.max(centers[0], Math.min(centers.at(-1), centers[d.from] + delta));
-    d.to = centers.reduce((best, c, i) => Math.abs(c - pos) < Math.abs(centers[best] - pos) ? i : best, 0);
-    const order = d.rows.slice();
-    order.splice(d.to, 0, order.splice(d.from, 1)[0]);
-    d.rows.forEach((row, i) => {
-      const offset = (row === d.el ? pos : centers[order.indexOf(row)]) - centers[i];
-      row.style.transform = `translateY(${offset}px)`;
-    });
+    if (d.singleCol) {
+      const centers = d.boxes.map(b => b.top + b.height / 2);
+      const pos = Math.max(centers[0], Math.min(centers.at(-1), centers[d.from] + dy));
+      d.to = centers.reduce((best, c, i) => Math.abs(c - pos) < Math.abs(centers[best] - pos) ? i : best, 0);
+      const order = d.rows.slice();
+      order.splice(d.to, 0, order.splice(d.from, 1)[0]);
+      d.rows.forEach((row, i) => {
+        const offset = (row === d.el ? pos : centers[order.indexOf(row)]) - centers[i];
+        row.style.transform = `translateY(${offset}px)`;
+      });
+    } else {
+      const px = d.boxes[d.from].left + d.boxes[d.from].width / 2 + dx;
+      const py = d.boxes[d.from].top + d.boxes[d.from].height / 2 + dy;
+      const dist = b => Math.hypot((b.left + b.width / 2) - px, (b.top + b.height / 2) - py);
+      d.to = d.boxes.reduce((best, b, i) => dist(b) < dist(d.boxes[best]) ? i : best, 0);
+      d.el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      d.rows.forEach((row, i) => {
+        row.classList?.toggle("today-drop-target", i === d.to && row !== d.el);
+      });
+    }
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) root.addEventListener(type, e => {
     if (drag?.id === e.pointerId) finish(type === "pointerup");
@@ -3236,12 +3272,21 @@ function bindHomeCardDrag(root, { selector, attr, gripSelector = "[data-home-gri
 async function saveDraggedTodayLayout(kind, nextVisibleOrder) {
   const before = S.settings.dashboardLayout ? JSON.parse(JSON.stringify(S.settings.dashboardLayout)) : undefined;
   const cur = todayLayout();
-  if (kind === "primary") {
+  const defaults = TODAY_DEFAULT_CARDS.map(([id]) => id);
+  const primaryDefaults = TODAY_PRIMARY_CARDS.map(([id]) => id);
+  if (kind === "all") {
+    const allOrder = mergeVisibleTodayOrder(cur.allOrder, nextVisibleOrder);
+    const order = allOrder.filter(id => defaults.includes(id));
+    const primaryOrder = allOrder.filter(id => primaryDefaults.includes(id));
+    S.settings.dashboardLayout = { order, hidden: cur.hidden, primaryOrder, allOrder };
+  } else if (kind === "primary") {
     const primaryOrder = mergeVisibleTodayOrder(cur.primaryOrder, nextVisibleOrder);
-    S.settings.dashboardLayout = { order: cur.order, hidden: cur.hidden, primaryOrder };
+    const allOrder = mergeVisibleTodayOrder(cur.allOrder, primaryOrder);
+    S.settings.dashboardLayout = { order: cur.order, hidden: cur.hidden, primaryOrder, allOrder };
   } else {
     const order = mergeVisibleTodayOrder(cur.order, nextVisibleOrder);
-    S.settings.dashboardLayout = { order, hidden: cur.hidden, primaryOrder: cur.primaryOrder };
+    const allOrder = mergeVisibleTodayOrder(cur.allOrder, order);
+    S.settings.dashboardLayout = { order, hidden: cur.hidden, primaryOrder: cur.primaryOrder, allOrder };
   }
   try { await saveState(true); }
   catch (error) {
@@ -3419,7 +3464,7 @@ function openDashboardCustomizer() {
     if (!id) return;
     const cur = todayLayout();
     const hidden = e.target.checked ? cur.hidden.filter(x => x !== id) : [...new Set([...cur.hidden, id])];
-    S.settings.dashboardLayout = { order: cur.order, hidden, primaryOrder: cur.primaryOrder };
+    S.settings.dashboardLayout = { ...cur, hidden };
     void saveState();
     render();
   });
@@ -3433,7 +3478,7 @@ function openDashboardCustomizer() {
       if (j >= 0 && j < cur.primaryOrder.length) {
         const next = cur.primaryOrder.slice();
         [next[i], next[j]] = [next[j], next[i]];
-        S.settings.dashboardLayout = { order: cur.order, hidden: cur.hidden, primaryOrder: next };
+        S.settings.dashboardLayout = { order: cur.order, hidden: cur.hidden, primaryOrder: next, allOrder: mergeVisibleTodayOrder(cur.allOrder, next) };
         void saveState();
         draw();
         render();
@@ -3449,7 +3494,7 @@ function openDashboardCustomizer() {
       if (j >= 0 && j < cur.order.length) {
         const next = cur.order.slice();
         [next[i], next[j]] = [next[j], next[i]];
-        S.settings.dashboardLayout = { order: next, hidden: cur.hidden, primaryOrder: cur.primaryOrder };
+        S.settings.dashboardLayout = { order: next, hidden: cur.hidden, primaryOrder: cur.primaryOrder, allOrder: mergeVisibleTodayOrder(cur.allOrder, next) };
         void saveState();
         draw();
         render();
@@ -3546,82 +3591,93 @@ VIEWS.today = () => {
       <div class="fp-work-acts"><button class="fp-act" data-act="todayWorkout">Workout for today</button>${SESS[0] ? `<button class="fp-act" data-act="repeat" data-id="${esc(SESS[0].id)}">Repeat last workout</button>` : ""}<a class="fp-act" href="#build">${p ? "New plan" : "Build a plan"}</a>${p ? '<a class="fp-act" href="#plan">View plans</a>' : ""}</div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
-  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
-    ${renderOwnerLaunchBanner()}${mywResumeCard()}${dash}
-    <div class="today-primary">${imp}${setupChecklistHtml}<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}>
-      <button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button>
-      <span class="small mute">${micTxt}</span>
-    </section>${eventTodayCard()}${nativeUpdateCard()}</div>
-    <div class="today-secondary">
-      <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
-      ${S.settings.bodyOn ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
-      ${healthSteps.card()}${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>
-      ${releaseNoticeCard()}
-      <button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button>
-    </div></div>`;
+  const layout = todayLayout();
+  const allLabels = Object.fromEntries(TODAY_ALL_CARDS);
+  const organizeBanner = todayOrganizeMode
+    ? `<div class="card row today-organize-bar" role="status"><span class="small grow">Drag any card anywhere on Home to organize.</span><button type="button" class="btn sm ghost" data-act="customizeToday">Show/hide</button><button type="button" class="btn sm pri" data-act="toggleOrganizeToday">Done</button></div>`
+    : "";
+  const splitCards = (cardMap, useDefaultHidden = true) => {
+    const hiddenSet = new Set(useDefaultHidden ? layout.hidden : (Array.isArray(S.settings?.dashboardLayout?.hidden) ? layout.hidden : []));
+    const items = layout.allOrder
+      .filter(id => cardMap[id] && !hiddenSet.has(id))
+      .map(id => ({ id, html: tagTodayCard(id, cardMap[id], "data-today-card", allLabels[id] || id) }));
+    const nonEmptyCount = list => list.filter(x => !/^\s*<[a-z0-9-]+[^>]*>\s*<\/[a-z0-9-]+>\s*$/i.test(cardMap[x.id])).length;
+    const targetPrimary = Math.max(1, nonEmptyCount(items.filter(x => TODAY_PRIMARY_DEFAULT_SET.has(x.id))));
+    const primary = [], secondary = [];
+    let pCount = 0;
+    for (const item of items) {
+      const isEmptyHost = /^\s*<[a-z0-9-]+[^>]*>\s*<\/[a-z0-9-]+>\s*$/i.test(cardMap[item.id]);
+      // Async placeholders belong in saved order, even before their data arrives.
+      if (pCount < targetPrimary) { primary.push(item.html); if (!isEmptyHost) pCount++; }
+      else secondary.push(item.html);
+    }
+    return { primary: primary.join(""), secondary: secondary.join("") };
+  };
+  if (imp && !SESS.length && !ACTIVE && !S.pause) {
+    const firstCards = {
+      resume: mywResumeCard(),
+      workout: imp,
+      setup: setupChecklistHtml,
+      coach: `<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><span class="small mute">${micTxt}</span></section>`,
+      event: eventTodayCard(),
+      update: nativeUpdateCard(),
+      reminders: `<div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>`,
+      body: S.settings.bodyOn ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : "",
+      steps: healthSteps.card(),
+      nutrition: todayNutritionShortcut(),
+      goals: '<div id="fitnessGoalToday"></div>',
+      release: releaseNoticeCard(),
+    };
+    const { primary, secondary } = splitCards(firstCards, false);
+    return `<div class="today-dashboard${todayOrganizeMode ? " today-organizing" : ""}">
+    ${renderOwnerLaunchBanner()}${dash}${organizeBanner}
+    <div class="today-primary">${primary}</div>
+    <div class="today-secondary">${secondary}<button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button></div>
+    <div class="row today-foot"><button class="fp-link" data-act="toggleOrganizeToday">${todayOrganizeMode ? "Done organizing" : "Organize Home"}</button><span class="small mute" aria-hidden="true">·</span><button class="fp-link" data-act="customizeToday">Customize Today</button></div></div>`;
+  }
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
     ${!ACTIVE&&!S.pause&&window.RWProactive?(()=>{const b=RWProactive.dailyBriefing({state:S,program:p,sessions:SESS,active:ACTIVE,nextPlanned:nx,missed,reminders:workoutReminders,now:+now});const pro=window.RWCoachIntelligence?.evaluateProactiveCoaching?.({units:S.settings.units,program:p,sessions:SESS,foodByDay:typeof FOOD==="object"&&FOOD?FOOD:{},targets:typeof setTargets==="function"?setTargets():{},waterState:typeof WATER!=="undefined"?WATER:null,missedWorkouts:missed||[],recommendations:Array.isArray(S?.coachDecisions)?S.coachDecisions:[],todayYmd:ymd(),now:+now});const brief=b.readiness?.level!=="ready"||b.missedPlan?.hasMissed?b.summary:pro?.topOpportunity?.message||b.summary;return `<a class="today-coach-line" href="#coachcenter" aria-label="Coach insights: ${esc(brief)}"><span>${esc(brief)}</span>${ic("chev",16)}</a>`;})():""}
   </section>`;
-  const layout = todayLayout();
-  const primaryLabels = Object.fromEntries(TODAY_PRIMARY_CARDS);
-  const secondaryLabels = Object.fromEntries(TODAY_DEFAULT_CARDS);
-  const primaryCards = {
-    workout: tagTodayCard("workout", imp && !ACTIVE && !S.pause ? imp : work, "data-today-primary", primaryLabels.workout),
-    coach: tagTodayCard("coach", coach, "data-today-primary", primaryLabels.coach),
+  const allCards = {
+    resume: mywResumeCard(),
+    workout: imp && !ACTIVE && !S.pause ? imp : work,
+    missed: ACTIVE ? "" : missedHtml,
+    setup: setupChecklistHtml,
+    coach,
+    event: eventTodayCard(),
+    update: nativeUpdateCard(),
+    steps: healthSteps.card(),
+    recovery: !ACTIVE ? recoveryCheckCard() : "",
+    travel: !ACTIVE ? travelCard() : "",
+    reminders: `<div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>`,
+    body: S.settings.bodyOn && !ACTIVE ? RWBody.renderReminderCard(bodyReminder, ymd(), S.body) : "",
+    nutrition: todayNutritionShortcut(),
+    goals: ACTIVE ? "" : '<div id="fitnessGoalToday"></div>',
+    phases: !ACTIVE && !S.pause && ns && window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns, trainingProfile().limits || [], workoutCategory(ns) || 'general', id => plannedPhaseActivityFits(id), plannedPhasePreview(ns, nx)) : "",
+    progress,
+    release: releaseNoticeCard(),
   };
-  const organizeBanner = todayOrganizeMode
-    ? `<div class="card row today-organize-bar" role="status"><span class="small grow">Drag cards up or down to organize Home.</span><button type="button" class="btn sm ghost" data-act="customizeToday">Show/hide</button><button type="button" class="btn sm pri" data-act="toggleOrganizeToday">Done</button></div>`
-    : "";
-  return `<div class="today-dashboard${todayOrganizeMode ? " today-organizing" : ""}">${renderOwnerLaunchBanner()}${mywResumeCard()}${dash}${organizeBanner}
-  <div class="today-primary">
-    ${layout.primaryOrder.map(id => primaryCards[id] || "").join("")}
-    ${ACTIVE ? "" : missedHtml}
-    ${setupChecklistHtml}
-    ${eventTodayCard()}${nativeUpdateCard()}
-  </div>
-  <div class="today-secondary">
-    ${healthSteps.card()}
-    ${(() => {
-      const cards = {
-        recovery: !ACTIVE ? recoveryCheckCard() : "",
-        travel: !ACTIVE ? travelCard() : "",
-        reminders: `<div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>`,
-        body: S.settings.bodyOn && !ACTIVE ? RWBody.renderReminderCard(bodyReminder, ymd(), S.body) : "",
-        nutrition: todayNutritionShortcut(),
-        goals: ACTIVE ? "" : '<div id="fitnessGoalToday"></div>',
-        phases: !ACTIVE && !S.pause && ns && window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns, trainingProfile().limits || [], workoutCategory(ns) || 'general', id => plannedPhaseActivityFits(id), plannedPhasePreview(ns, nx)) : "",
-        progress,
-      };
-      return layout.order.filter(id => !layout.hidden.includes(id)).map(id => tagTodayCard(id, cards[id] || "", "data-today-card", secondaryLabels[id] || id)).join("");
-    })()}
-  </div>
+  const { primary, secondary } = splitCards(allCards);
+  return `<div class="today-dashboard${todayOrganizeMode ? " today-organizing" : ""}">${renderOwnerLaunchBanner()}${dash}${organizeBanner}
+  <div class="today-primary">${primary}</div>
+  <div class="today-secondary">${secondary}</div>
 
   <div class="row today-foot"><button class="fp-link" data-act="toggleOrganizeToday">${todayOrganizeMode ? "Done organizing" : "Organize Home"}</button><span class="small mute" aria-hidden="true">·</span><button class="fp-link" data-act="customizeToday">Customize Today</button></div>
   ${p && !ACTIVE && p.revisions && p.revisions.length ? `<p class="fp-foot"><a href="#revisions" style="color:inherit">Last plan edit: ${esc(p.revisions[0].label)}.</a></p>` : ""}
-  ${releaseNoticeCard()}
   ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}</div>`;
 };
 
 VIEWS.today.after=()=>{
-  const primaryRoot = $(".today-primary");
-  const secondaryRoot = $(".today-secondary");
-  if (primaryRoot) bindHomeCardDrag(primaryRoot, {
-    selector: "[data-today-primary]",
-    attr: "todayPrimary",
-    gripSelector: "[data-home-grip]",
-    gripOnly: false,
-    getKeys: () => todayLayout().primaryOrder,
-    commit: next => saveDraggedTodayLayout("primary", next),
-  });
-  if (secondaryRoot) bindHomeCardDrag(secondaryRoot, {
+  const dashRoot = $(".today-dashboard");
+  if (dashRoot) bindHomeCardDrag(dashRoot, {
     selector: "[data-today-card]",
     attr: "todayCard",
     gripSelector: "[data-home-grip]",
     gripOnly: false,
-    getKeys: () => todayLayout().order,
-    commit: next => saveDraggedTodayLayout("secondary", next),
+    getKeys: () => todayLayout().allOrder,
+    commit: next => saveDraggedTodayLayout("all", next),
   });
   const host=$("#fitnessGoalToday"),module=window.RWFitnessTests;
   if(!host||!module?.upcomingTodayGoal)return;
@@ -3630,7 +3686,7 @@ VIEWS.today.after=()=>{
     const goal=module.upcomingTodayGoal(state,ymd());
     if(!goal)return;
     const when=goal.days===0?"Today":goal.days===1?"Tomorrow":`${goal.days} days away`;
-    host.innerHTML=`<section class="fp-card stack" aria-label="Upcoming saved fitness test"><h3>Upcoming fitness test</h3><p>${esc(goal.label)} · ${esc(when)}</p><div><a class="btn sm" href="#fitnesstests/${esc(goal.fingerprint)}">Open saved fitness goal</a></div></section>`;
+    host.innerHTML=tagTodayCard("goals", `<section class="fp-card stack" aria-label="Upcoming saved fitness test"><h3>Upcoming fitness test</h3><p>${esc(goal.label)} · ${esc(when)}</p><div><a class="btn sm" href="#fitnesstests/${esc(goal.fingerprint)}">Open saved fitness goal</a></div></section>`, "data-goal-content", "Fitness goal");
   }).catch(()=>{});
 };
 
@@ -8695,9 +8751,17 @@ function drawRestCompletion() {
   if (status.textContent !== message) status.textContent = message;
   status.hidden = !message;
 }
+// Native notifications and foreground speech both use the installed OS voice.
+// A selected Coach voice uses the guided rest handoff or the normal timer signal.
+function phoneRestEnabled(){
+  const st=S.settings;
+  if(st.restVoice!==true||st.deviceVoiceFallback===false)return false;
+  return S.voiceEngine==="device"||(!S.voiceEngine&&!S.liveCoachVoice&&
+    !(st.aiConsent===true&&st.aiConsentProvider==="openai"));
+}
 function ownsForegroundRest(fallback=false){
   return (window.RW_NATIVE?.foregroundRest===true||fallback)&&window.RWNativeAudio?.active===true&&
-    typeof window.RWCoachAudioSession?.restBrief==="function"&&S.settings.restVoice!==false;
+    typeof window.RWCoachAudioSession?.restBrief==="function"&&phoneRestEnabled();
 }
 let restBriefHistory = [], restBriefWorkoutKey = "";
 function announceForegroundRest(source){
@@ -8768,7 +8832,7 @@ function restDone(inApp=true,natural=false,source=null) {
   }
   // The iPhone app said Coach's voice announces this rest's end (the rest notification plays it): no chime and no
   // second spoken cue on top of it; the vibration stays (owner request 2026-12-22).
-  const voiced=natural&&inApp&&restVoiceAt>0&&Math.abs(Date.now()-restVoiceAt)<4000&&S.settings.restVoice!==false;
+  const voiced=natural&&inApp&&restVoiceAt>0&&Math.abs(Date.now()-restVoiceAt)<4000&&phoneRestEnabled();
   if(voiced){
     restVoiceAt=0;
     const receipt=restCompletion={workout:ACTIVE,outcome:window.RWNativeAudio?.active?"scheduled":"voiced",controller:null};
@@ -15402,6 +15466,20 @@ async function hydrateProfileGyms(host) {
     travel: { label: "Travel / hotel", equipment: ["db", "bd", "bk", "tm", "el"] },
   };
   let raw = null, gyms = [];
+  const saveList = async (next, id) => {
+    try {
+      if (S.settings?.activeGymId === id) {
+        await RWNamedGyms.selectGym(RWDB, S, raw, next, next.find(g => g.id === id) || { id: "default" });
+        for (const box of $$('#fitnessProfile input[name="equipment"]')) box.checked = !!S.profile.equipment?.includes(box.value);
+        if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
+      } else if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next) ||
+                 JSON.stringify(await RWDB.get("kv", "gymProfiles")) !== JSON.stringify(next)) {
+        throw Error("Couldn’t verify saved gyms. Refresh your profile and try again.");
+      }
+      raw = next; gyms = RWNamedGyms.normalize(raw, known);
+      return true;
+    } catch (err) { warnSave(err); return false; }
+  };
   try { raw = (await RWDB.get("kv", "gymProfiles")) ?? null; gyms = RWNamedGyms.normalize(raw, known); }
   catch { host.innerHTML = `<p class="small mute">Couldn’t load saved gyms on this device.</p>`; return; }
   if (!host.isConnected || route() !== "profile") return;
@@ -15438,14 +15516,8 @@ async function hydrateProfileGyms(host) {
       btn.onclick = async () => {
         const gym = gyms.find(x => x.id === btn.dataset.gymUse);
         if (!gym) return;
-        const nextSettings = { ...S.settings, activeGymId: gym.id, activeGymLabel: gym.label };
-        const nextProfile = { ...S.profile, equipment: [...gym.equipment], profileUpdatedAt: Date.now() };
-        try { await RWDB.putStatePreservingBody({ ...S, settings: nextSettings, profile: nextProfile }, { profileWeightEdited: false }); }
+        try { await RWNamedGyms.selectGym(RWDB, S, raw, raw, gym); }
         catch (err) { warnSave(err); return; }
-        const stored = await RWDB.get("kv", "state").catch(() => null);
-        if (stored?.settings?.activeGymId !== gym.id) { warnSave(new Error("Couldn't confirm active gym in storage.")); return; }
-        S.settings = nextSettings;
-        S.profile = nextProfile;
         if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
         for (const box of $$('#fitnessProfile input[name="equipment"]')) box.checked = gym.equipment.includes(box.value);
         draw();
@@ -15475,12 +15547,7 @@ async function hydrateProfileGyms(host) {
         if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = "Tap to confirm"; setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; } }, 4000); return; }
         const id = btn.dataset.gymDel;
         const next = gyms.filter(x => x.id !== id);
-        if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next).catch(() => false)) { toast("Saved gyms changed. Refresh and try again."); return; }
-        raw = next; gyms = next;
-        if (S.settings?.activeGymId === id) {
-          const nextSettings = { ...S.settings, activeGymId: "default" }; delete nextSettings.activeGymLabel;
-          try { await RWDB.putStatePreservingBody({ ...S, settings: nextSettings }, { profileWeightEdited: false }); S.settings = nextSettings; } catch {}
-        }
+        if (!await saveList(next, id)) return;
         draw(); toast("Gym removed");
       };
     }
@@ -15497,8 +15564,7 @@ async function hydrateProfileGyms(host) {
       let next;
       try { next = RWNamedGyms.save(raw, { id, label: name, equipment }, known); }
       catch (err) { if (st) st.textContent = err?.message || "Couldn’t save gym."; return; }
-      if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next).catch(() => false)) { if (st) st.textContent = "Saved gyms changed. Try again."; return; }
-      raw = next; gyms = RWNamedGyms.normalize(raw, known);
+      if (!await saveList(next, id)) return;
       draw(); toast(`Saved ${name}`);
     };
   };
@@ -17813,7 +17879,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${NATIVE()?tg("restVoice", "Coach says when rest is over (lowers your music, then brings it back)"):""}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${NATIVE()?tg("restVoice", "Speak rest alerts with the device voice (when no AI voice is selected)"):""}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   </section>
   ${open("reminders")}${workoutReminderSettings()}</section>
   ${open("music")}${premiumBridge.musicSourceSettingsMarkup()}</section>
@@ -17857,9 +17923,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <button class="btn sm" type="button" id="nativeWakeReconnect" ${showNativeWakeRepair()?"":"hidden"} ${nativeWakeRepairPending()||st.coachMicMuted||peerWakeMuted?"disabled":""}>Check iPhone wake connection</button>
   <p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
   ${!window.RW_NATIVE?.coachWake? `<label class="switch"><input type="checkbox" id="browserMusicPrioritySetting" ${browserMusicPriority()?"checked":""}> Prioritize music (pause automatic wake listening)</label><p class="small mute" style="margin:0">Keeps the browser wake microphone off, including after reopening BeyondRep. Your Hey Coach preference stays saved. Tap Talk to Coach when needed, or turn this option off to restore hands-free wake listening. iPhone browser microphone use can still interrupt other apps during an intentional conversation.</p>`:""}
-  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
+  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback === true ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
-  <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
+  <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideAutoStart === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Off by default. Turn this on to start guidance with each new workout. You can still start it manually for one workout.</p>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
   <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   </section>
@@ -18401,7 +18467,7 @@ async function restoreBackup(d, preferences, mealMerges=[]) {
   const localSettings = local.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
     aiPass:localSettings.aiPass, testerLabel:localSettings.testerLabel, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
-    autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
+    autoHeartRateSince:localSettings.autoHeartRateSince, midWorkoutFeedback:localSettings.midWorkoutFeedback, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
   const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
   const next = {...local, ...importedState, settings,
     customEx:[...new Map([...(d.state?.customEx || []), ...(local.customEx || [])].map(exercise => [exercise.id, exercise])).values()],
@@ -21706,7 +21772,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     refreshEmergencyPause:!previewOnly?refreshActiveCoachPause:null,
     explicitStartOnly:unavailable===liveCoachChecking,
     previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
-    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
+    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback===true, allowRoutineVoice:S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     wakeStart:!previewOnly && wakeStart,
     wakeShortcutAllowed:()=>window.RW_NATIVE?.guidedCoach===true&&window.RW_NATIVE?.platform==="ios"&&
@@ -27654,10 +27720,10 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
   if (c.tool === "gym") {
     const GP = window.RWGymProfiles;
     const builtIn = GP?.list ? GP.list(S.settings) : [{ id: "default", name: "Default Gym" }, { id: "travel", name: "Travel" }];
-    let namedList = [];
+    let namedList = [], rawNamed = null;
     if (window.RWNamedGyms?.normalize && typeof RWDB?.get === "function" && typeof RW !== "undefined" && RW?.EQUIP) {
       try {
-        const rawNamed = (await RWDB.get("kv", "gymProfiles").catch(() => null)) ?? null;
+        rawNamed = (await RWDB.get("kv", "gymProfiles").catch(() => null)) ?? null;
         namedList = window.RWNamedGyms.normalize(rawNamed, Object.keys(RW.EQUIP)).map(g => ({ ...g, name: g.label, named: true }));
       } catch { namedList = []; }
     }
@@ -27677,9 +27743,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     // Read only: what's confirmed for the running workout. It used to fall through to switch and change the gym.
     if (c.action === "today_equipment") return { ok: true, saved: false, text: coachEquipmentReadback("workout", ACTIVE) };
     if (c.action === "set_today_equipment" && typeof coachGearToday === "function") {
+      const workout = ACTIVE;
+      const prior = window.__rwProposal;
       await coachGearToday(null, { gear: c.equipment });
+      if (workout) {
+        const proposal = window.__rwProposal;
+        if (ACTIVE !== workout || !proposal || proposal === prior || proposal.workout !== workout.id ||
+            !proposal.equipmentToday || !document.querySelector('#sheet [data-act="propAccept"]')) {
+          return { ok: false, saved: false, text: "I couldn’t verify the equipment preview. Check the current workout before retrying." };
+        }
+        return { ok: true, saved: false, pending: true, text: "Review the equipment changes for this workout only. Your saved plan stays unchanged." };
+      }
       render();
-      if (ACTIVE) return { ok: true, saved: false, pending: true, text: `Prepared today's workout adjustment for available equipment (${c.equipment.join(", ")}). Review before accepting.` };
       return reviewed(`Prepared today's equipment options (${c.equipment.join(", ")}).`);
     }
     if (["create", "update", "delete", "remove_equipment_limit"].includes(c.action)) {
@@ -27695,7 +27770,12 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       const saveGyms = async (change, msg) => {
         let next;
         try { next = change(); } catch (error) { return { ok: false, saved: false, text: `${error?.message || "That gym change isn't allowed."} Nothing changed.` }; }
-        if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next).catch(() => false)) return { ok: false, saved: false, stale: true, text: "Your saved gyms changed elsewhere. Nothing changed; try again." };
+        const active = rows.find(g => g.id === curId);
+        const updated = next.find(g => g.id === curId);
+        if (active && (!updated || active.label !== updated.label || JSON.stringify(active.equipment) !== JSON.stringify(updated.equipment))) {
+          try { await NG.selectGym(RWDB, S, raw, next, updated || { id: "default" }); }
+          catch (err) { return { ok: false, saved: false, reason: "unverified", text: err.message }; }
+        } else if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw), next).catch(() => false)) return { ok: false, saved: false, stale: true, text: "Your saved gyms changed elsewhere. Nothing changed; try again." };
         let back; try { back = NG.normalize((await RWDB.get("kv", "gymProfiles")) ?? null, known); } catch { back = null; }
         if (!back || JSON.stringify(back) !== JSON.stringify(NG.normalize(next, known))) return { ok: false, saved: false, reason: "unverified", text: "Couldn't confirm the gym change in storage. Check Gym settings." };
         render();
@@ -27713,21 +27793,7 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
       if (found.length > 1) return { ok: false, saved: false, needsInput: true, text: `"${c.gymName}" matches ${found.map(g => g.label).join(", ")}. Which one? Nothing changed.` };
       const gym = found[0];
       if (c.action === "delete") {
-        const delRes = await saveGyms(() => NG.remove(raw, gym.id, known), `Deleted the saved gym ${gym.label}.`);
-        if (delRes.ok && S.settings.activeGymId === gym.id) {
-          const prevId = S.settings.activeGymId, prevLabel = S.settings.activeGymLabel;
-          S.settings.activeGymId = "default"; delete S.settings.activeGymLabel;
-          let savedOk = false;
-          try { await saveState(true); const storedAfter = await RWDB.get("kv", "state").catch(() => null); savedOk = storedAfter?.settings?.activeGymId === "default"; } catch {}
-          if (!savedOk) {
-            S.settings.activeGymId = prevId;
-            if (prevLabel !== undefined) S.settings.activeGymLabel = prevLabel; else delete S.settings.activeGymLabel;
-            return { ok: false, saved: false, reason: "unverified", text: `Deleted ${gym.label}, but couldn't confirm resetting your active gym to Default Gym.` };
-          }
-          render();
-          if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
-        }
-        return delRes;
+        return await saveGyms(() => NG.remove(raw, gym.id, known), `Deleted the saved gym ${gym.label}.`);
       }
       if (c.action === "update") {
         return await saveGyms(() => NG.save(raw, { ...gym, label: c.newName || gym.label, equipment: equipment || gym.equipment,
@@ -27750,29 +27816,19 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     if (partial.length > 1) return { ok: false, saved: false, text: `"${c.gymName}" matches ${partial.map(label).join(" and ")}. Which one? Nothing changed.` };
     const match = partial[0];
     if (match.id === curId) return { ok: true, saved: false, text: `${label(match)} is already your active gym. Nothing changed.` };
-    const prevId = S.settings.activeGymId, prevLabel = S.settings.activeGymLabel, prevProfile = S.profile;
-    S.settings.activeGymId = match.id;
-    if (match.named && Array.isArray(match.equipment)) {
-      S.settings.activeGymLabel = match.label;
-      S.profile = { ...S.profile, equipment: [...match.equipment], profileUpdatedAt: Date.now() };
+    if (match.named || S.settings.activeGymLabel || S.settings.defaultGymEquipment !== undefined) {
+      try { await window.RWNamedGyms.selectGym(RWDB, S, rawNamed, rawNamed, match.named ? match : { id: match.id }); }
+      catch (err) { return { ok: false, saved: false, reason: "unverified", text: err.message }; }
     } else {
-      delete S.settings.activeGymLabel;
-    }
-    const restorePrev = () => {
-      S.settings.activeGymId = prevId;
-      if (prevLabel !== undefined) S.settings.activeGymLabel = prevLabel; else delete S.settings.activeGymLabel;
-      S.profile = prevProfile;
-    };
-    try { await saveState(true); } catch {
-      restorePrev();
-      return { ok: false, saved: false, text: "Couldn't save the gym switch on this device. Nothing changed." };
-    }
-    const stored = await RWDB.get("kv", "state").catch(() => null);
-    const equipMismatch = match.named && Array.isArray(match.equipment) && stored?.profile
-      && JSON.stringify(stored.profile.equipment) !== JSON.stringify(match.equipment);
-    if (stored?.settings?.activeGymId !== match.id || equipMismatch) {
-      restorePrev();
-      return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the gym switch in storage. Nothing changed." };
+      const prevId = S.settings.activeGymId;
+      S.settings.activeGymId = match.id;
+      try {
+        await saveState(true);
+        if ((await RWDB.get("kv", "state"))?.settings?.activeGymId !== match.id) throw Error("unverified");
+      } catch {
+        S.settings.activeGymId = prevId;
+        return { ok: false, saved: false, reason: "unverified", text: "Couldn't verify the gym switch in storage. Check your profile." };
+      }
     }
     render();
     if (typeof pushWatchSummary === "function") { lastWatchSummary = ""; pushWatchSummary(); }
@@ -33043,6 +33099,22 @@ function coachStepGoalWrite(value) {
 async function coachSettingsChange(c) {
   const U = RWCoachUnifiedTools, stored = await RWDB.get("kv", "state").catch(() => null);
   const changes = [...c.changes];
+  // The two feedback switches share a single explicit opt-in. Include related
+  // changes in the same reviewed write and Undo, including on legacy installs.
+  const requested = key => changes.find(x => x.key === key)?.value;
+  const exercise = requested("guideEffort"), sets = requested("guideEachSetFeedback");
+  const feedback = requested("midWorkoutFeedback");
+  if ((sets === true && exercise === false) ||
+      (feedback !== undefined && ((exercise !== undefined && feedback !== exercise) || (sets === true && !feedback)))) {
+    return {ok:false, saved:false, text:"Set questions require exercise feedback. Choose end only, each exercise, or each set. Nothing changed."};
+  }
+  if (exercise !== undefined || feedback !== undefined || sets === true) {
+    const enabled = exercise ?? feedback ?? true;
+    const add = (key,value) => { if (requested(key) === undefined) changes.push({key,value}); };
+    add("midWorkoutFeedback",enabled);
+    add("guideEffort",enabled);
+    if (!enabled || S.settings.midWorkoutFeedback !== true) add("guideEachSetFeedback",false);
+  }
   if (changes.some(x => x.key === "fastingOn" && x.value === true) && !fastingAllowed()) return {ok:false, saved:false, text:"The fasting timer isn't available for people under 18. Nothing changed."};
   const turningOn = key => changes.some(x => x.key === key && x.value === true);
   const hiddenTab = (changes.find(x => x.key === "tabs")?.value || []).find(key => !tabAvailable(key) && !turningOn(key === "fuel" ? "nutritionOn" : "bodyOn"));
@@ -34724,7 +34796,12 @@ async function coachNoOutdoorPick(q, asked, pick) {
 // planned workout starts with it offered, or a short Workout for today uses it. The program never changes.
 async function coachGearToday(q, {gear}) {
   const names = gear.filter(k => k !== "bw").map(k => RW.EQUIP[k]).join(", ") || "bodyweight";
-  if (ACTIVE) { await coachPost(q, `Here’s this workout using only ${names.toLowerCase()}. Review it; nothing changes until you accept.`); return showProposal(proposeEquip([], "custom", gear)); }
+  if (ACTIVE) {
+    const workout = ACTIVE;
+    await coachPost(q, `Here’s this workout using only ${names.toLowerCase()}. Review it; nothing changes until you accept.`);
+    if (ACTIVE !== workout) return;
+    return showProposal(proposeEquip([], "custom", gear));
+  }
   const p = prog(), nx = p && !S.pause ? nextPlanned(p) : null, planned = nx && nx.inDays === 0 ? nx : null;
   return coachAsk(q, planned ? `Got it, only ${names.toLowerCase()} today. I can start ${planned.day.name} and show you a version that uses only that, or make a short workout with it. Your program stays as planned.`
     : `Got it, only ${names.toLowerCase()} today. You have no planned workout left today, so I can make a short workout with it.`,

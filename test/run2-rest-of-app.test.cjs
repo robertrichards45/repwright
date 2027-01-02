@@ -53,12 +53,26 @@ function makeMemoryDB(initial = {}) {
       if (this.failStatePut) throw new Error("disk full");
       store.set(key("kv", "state"), JSON.stringify(clone(next)));
     },
-    async compareAndPutGymProfiles(expectedJson, next) {
-      const curRaw = store.get(key("kv", "gymProfiles"));
-      const curVal = curRaw === undefined ? null : JSON.parse(curRaw);
-      if (JSON.stringify(curVal) !== expectedJson) return false;
-      store.set(key("kv", "gymProfiles"), JSON.stringify(clone(next)));
-      return true;
+    async compareAndPutGymProfiles(...args) {
+      const src = fs.readFileSync(path.join(ROOT, "public/db.js"), "utf8");
+      const fragment = src.slice(src.indexOf("    compareAndPutGymProfiles:"), src.indexOf("    compareAndPutWorkoutTargets:"));
+      const tx = async (table, mode, callback) => {
+        const pending = new Map(store);
+        const request = result => {
+          const req = { result };
+          queueMicrotask(() => req.onsuccess?.());
+          return req;
+        };
+        const result = await callback({
+          get(k) { const v = pending.get(key(table, k)); return request(v === undefined ? undefined : JSON.parse(v)); },
+          put(value, k) { pending.set(key(table, k), JSON.stringify(value)); return request(k); },
+          transaction: { abort() {} },
+        });
+        if (this.failStatePut) throw Error("disk full");
+        for (const [k, v] of pending) store.set(k,v);
+        return result;
+      };
+      return Function("tx", "return ({" + fragment + "}).compareAndPutGymProfiles")(tx)(...args);
     },
   };
 }
@@ -203,7 +217,11 @@ test("beyondrep_gym shares S.settings.activeGymId and RWNamedGyms with full read
   assert.deepEqual(afterSwitch.profile.equipment, ["bn", "db"]);
   assert.ok(renders > 0 && watchPushes > 0);
 
-  // Failed readback rolls back activeGymId, activeGymLabel, and profile.equipment
+  const back = await ctx.coachExecuteUnifiedTool("gym", { action: "switch", gymName: "Default Gym" });
+  assert.equal(back.verified, true);
+  assert.deepEqual((await db.get("kv", "state")).profile.equipment, ["bb", "bn"]);
+  assert.equal((await ctx.coachExecuteUnifiedTool("gym", { action: "switch", gymName: "Home Garage" })).verified, true);
+  // Failed readback does not publish an unverified selection in memory.
   db.failReadback = true;
   const failedSwitch = await ctx.coachExecuteUnifiedTool("gym", { action: "switch", gymName: "Travel" });
   db.failReadback = false;
@@ -212,6 +230,20 @@ test("beyondrep_gym shares S.settings.activeGymId and RWNamedGyms with full read
   assert.equal(S.settings.activeGymLabel, "Home Garage");
   assert.deepEqual([...S.profile.equipment], ["bn", "db"]);
 
+  // An uncertain readback can mean the write actually committed. Never overwrite it from stale state.
+  assert.equal((await db.get("kv","state")).settings.activeGymId, "travel");
+  assert.equal((await ctx.coachExecuteUnifiedTool("gym", { action: "delete", gymName: "Home Garage" })).ok, false);
+  assert.equal((await db.get("kv","gymProfiles")).length, 1);
+  Object.assign(S, await db.get("kv","state"));
+  assert.equal((await ctx.coachExecuteUnifiedTool("gym", { action: "switch", gymName: "Home Garage" })).verified, true);
+  const edit = await ctx.coachExecuteUnifiedTool("gym", { action: "update", gymName: "Home Garage", equipment: ["db"] });
+  assert.equal(edit.verified, true);
+  assert.deepEqual((await db.get("kv","state")).profile.equipment, ["db"]);
+  db.failStatePut = true;
+  assert.equal((await ctx.coachExecuteUnifiedTool("gym", { action: "delete", gymName: "Home Garage" })).ok, false);
+  db.failStatePut = false;
+  assert.equal((await db.get("kv","gymProfiles")).length, 1);
+  assert.equal((await db.get("kv","state")).settings.activeGymId, homeId);
   // Deleting active named gym removes it and resets activeGymId back to default in storage
   const deleted = await ctx.coachExecuteUnifiedTool("gym", { action: "delete", gymName: "Home Garage" });
   assert.equal(deleted.ok, true);
@@ -219,6 +251,7 @@ test("beyondrep_gym shares S.settings.activeGymId and RWNamedGyms with full read
   const afterDelete = await db.get("kv", "state");
   assert.equal(afterDelete.settings.activeGymId, "default");
   assert.equal(afterDelete.settings.activeGymLabel, undefined);
+  assert.deepEqual(afterDelete.profile.equipment, ["bb","bn"]);
 });
 
 test("hydrateProfileGyms Use this gym persists canonical state and calls equipmentTodaySheet(gym.equipment) when active", async () => {
@@ -353,4 +386,19 @@ test("coachingReview encodes Run 1 follow-ups for long-run arithmetic and swap s
     const body = JSON.stringify({ task: "coach", messages: [{ role: "user", content: c.turns[0] }], system: coachReview.instructions(false) + "\nSynthetic training log & profile: " + c.profile });
     assert.ok(Buffer.byteLength(body, "utf8") <= 12000, `Turn 1 for ${c.id} exceeds 12KB: ${Buffer.byteLength(body, "utf8")}`);
   }
+});
+
+test("a matching gym ID without saved equipment cannot produce a verified switch", async () => {
+  const S = {settings:{activeGymId:"default"},profile:{equipment:["bb"]}};
+  const gym = { id:"home", label:"Garage", equipment:["db"] };
+  const db = makeMemoryDB({"kv:state":S,"kv:gymProfiles":[gym]});
+  const get = db.get.bind(db);
+  db.get = async (table,k) => {
+    const row = await get(table,k);
+    if (k === "state") delete row.profile;
+    return row;
+  };
+  await assert.rejects(RWNamedGyms.selectGym(db,S,[gym],[gym],gym), /confirm/);
+  assert.equal(S.settings.activeGymId,"default");
+  assert.deepEqual(S.profile.equipment,["bb"]);
 });

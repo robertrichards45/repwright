@@ -66,6 +66,8 @@ async def main():
         await preview.locator("summary").click()
         await expect(preview).to_contain_text("Optional planned target: 7 min.")
         await page.evaluate("""async()=>{const s=window.__rw.state.S;
+          // This scenario exercises automatic guidance after an explicit opt-in.
+          s.settings.guideAutoStart=true;
           s.settings.guideEffort=true;
           s.settings.guideSpoken=false;
           s.profile.equipment=[...(s.profile.equipment||[]),'rw','bk'];
