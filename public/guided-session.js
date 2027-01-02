@@ -636,7 +636,7 @@ window.RWGuidedSession = (() => {
     const clipKey = (text, scope) => [scope.style, scope.voice, coachPrefs().intensity, coachPrefs().adult === true, text.slice(0,500)].join("|");
     const hasChosenCoachVoice=()=>{
       const {S}=state();
-      return S.voiceEngine!=="device"&&(RWGuided.voices.includes(S.voiceEngine)||
+      return S.voiceEngine!=="device"&&(S.voiceEngine==="auto"||RWGuided.voices.includes(S.voiceEngine)||
         !S.voiceEngine&&RWGuided.voices.includes(S.liveCoachVoice));
     };
     function effortPhoneReadbackAllowed() {
@@ -977,10 +977,17 @@ window.RWGuidedSession = (() => {
         // explicit readback surfaces retain their own existing preference.
         return (automaticEffort?automaticEffortPhoneAllowed():effortPhoneReadbackAllowed()) && speakOnDevice(text,signal,scope.style,true);
       }
+      if (!automaticEffortPhoneAllowed() && settings.deviceVoiceFallback!==true) return false;
       if (audioReady() && !scope.fallbackNoted) { scope.fallbackNoted = true; toast("AI voice unavailable. Using your phone’s voice for check-ins."); }
       return speakOnDevice(text, signal, scope.style);
     }
     function speakOnDevice(text, signal, style, localOnly = false) {
+      // One guard for local reviews, check-ins, confirmations and timer speech.
+      const {S}=state();
+      if(S.settings.deviceVoiceFallback===false)return false;
+      if(S.voiceEngine!=="device"&&(hasChosenCoachVoice()||
+          (S.settings.aiConsent===true&&S.settings.aiConsentProvider==="openai"))&&
+          !(localOnly?S.settings.deviceRoutineReadback===true:S.settings.deviceVoiceFallback===true))return false;
       const synthesis = window.speechSynthesis;
       if (!synthesis || !window.SpeechSynthesisUtterance || signal.aborted) return false;
       const voice = localOnly ? RWGuided.personalities.pickDeviceVoice(
@@ -2125,9 +2132,8 @@ window.RWGuidedSession = (() => {
     }
     function autoStartEnabled() {
       const {settings} = state().S;
-      // Keep the effective preference for existing installs until the user chooses separately.
-      return typeof settings.guideAutoStart === "boolean" ? settings.guideAutoStart :
-        typeof settings.midWorkoutFeedback !== "boolean" && settings.guideEffort === true;
+      // Only an explicit auto-start choice can start guidance for a new workout.
+      return settings.guideAutoStart === true;
     }
     function savedGuidanceOptions(settings) {
       return {spoken:!!settings.guideSpoken, cardio:settings.guideCardio !== false,
@@ -2199,7 +2205,6 @@ window.RWGuidedSession = (() => {
         if (settings.isConnected === false || state().ACTIVE !== A) return;
         S.settings.guideHeartRate = options.askHeartRate;
         if (canListen()) S.settings.guideConfirmationMic = options.followUp;
-        if (typeof S.settings.guideAutoStart !== "boolean" && typeof S.settings.guideEffort === "boolean" && typeof S.settings.midWorkoutFeedback !== "boolean") S.settings.guideAutoStart = autoStartEnabled();
         S.settings.midWorkoutFeedback = options.askEffort;
         S.settings.guideEffort = options.askEffort;
         S.settings.guideEachSetFeedback = options.askEachSet;

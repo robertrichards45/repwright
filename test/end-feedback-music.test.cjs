@@ -41,7 +41,7 @@ test("Coach feedback requests use one review, verified save and reversible setti
   assert.equal(first.ok,true);
   assert.equal(S.settings.midWorkoutFeedback,true);
   assert.equal(S.settings.guideEachSetFeedback,false);
-  assert.equal(S.settings.guideAutoStart,true);
+  assert.equal(S.settings.guideAutoStart,undefined,"feedback must not enable automatic coaching");
   assert.equal((await api.coachSettingsWrite(first.undo.writes)).ok,true);
   assert.equal(S.settings.midWorkoutFeedback,null);
   assert.equal(S.settings.guideEachSetFeedback,true);
@@ -55,4 +55,17 @@ test("Coach feedback requests use one review, verified save and reversible setti
   assert.equal(S.settings.guideEffort,false);
   assert.equal(S.settings.guideEachSetFeedback,false);
   assert.equal((await request({guideEffort:false,guideEachSetFeedback:true})).ok,false);
+});
+
+test("new workouts start Guided Coach only with an explicit auto-start setting",()=>{
+ const src=fs.readFileSync("public/guided-session.js","utf8");
+ const settings={};
+ const enabled=Function("state",src.slice(src.indexOf("function autoStartEnabled()"),src.indexOf("function savedGuidanceOptions"))+";return autoStartEnabled")(()=>({S:{settings}}));
+ assert.equal(enabled(),false);
+ Object.assign(settings,{guideEffort:true,guideEachSetFeedback:true,guideSpoken:true});
+ assert.equal(enabled(),false,"legacy effort preferences are not permission to start Coach");
+ settings.guideAutoStart=true;
+ assert.equal(enabled(),true);
+ settings.guideAutoStart=false;
+ assert.equal(enabled(),false);
 });
