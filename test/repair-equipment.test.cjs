@@ -37,3 +37,24 @@ test("active equipment adjustment requires a fresh visible proposal",async()=>{
   assert.equal(r.ok,ok);assert.equal(r.saved,false);assert.equal(!!r.pending,ok);
  }
 });
+test("bad repair plans leave the source and regression tests untouched",async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"repair-validate-"));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const regressionTest="test/new.test.cjs";
+ const src="module.exports = {n: 1};";
+ fs.writeFileSync(path.join(dir,"coach-memory-store.js"),src);
+ for(const args of [["init","-q"],["add","."]])execFileSync("git",args,{cwd:dir});
+ const valid="const test=require('node:test'),assert=require('node:assert/strict'); test('value',()=>assert.equal(require('../coach-memory-store').n,2));";
+ for(const [search,body,reason] of [
+   ["",valid,/empty search/],["unmatched text",valid,/matched 0 times/],
+   ["n: 1","describe('missing import',()=>{});"+valid,/unbound describe/]
+ ]){
+   const run=createOpenAIPatchStrategy({apiKey:"fixture",fetchFn:async()=>({ok:true,json:async()=>({output_text:JSON.stringify({
+     apply:true,regressionTest,operations:[{path:"coach-memory-store.js",search,replace:"n: 2"},{path:regressionTest,search:"",replace:body}]
+   })})})});
+   const result=await run({repoRoot:dir,job:{feature:"memory"},safeRepoPath});
+   assert.equal(result.ok,false);assert.match(result.error,reason);
+   assert.equal(fs.readFileSync(path.join(dir,"coach-memory-store.js"),"utf8"),src);
+   assert.equal(fs.existsSync(path.join(dir,regressionTest)),false);
+ }
+});

@@ -42,7 +42,7 @@ async def paired_automatic_feedback(browser):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
       Object.assign(s.settings,{restDefault:90,guideAutoStart:false,guideQuiet:false,
-        guideSpoken:true,guideEffort:true,guideEachSetFeedback:true,deviceRoutineReadback:true,deviceVoiceFallback:true,
+        guideSpoken:true,midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:true,deviceRoutineReadback:true,deviceVoiceFallback:true,
         automaticWorkoutReviews:false,coachMicMuted:false,aiConsent:false});
       await RWDB.put('kv','state',s);
     }""")
