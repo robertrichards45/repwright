@@ -409,8 +409,11 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       const installedVoice = () => window.RWPersonalities?.pickDeviceVoice(
         (window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
-      const installed = installedOnly && allowRoutineVoice && installedVoice();
-      if (installedOnly && !installed) return;
+      // Routine commands require their own opt-in. A requested private note can
+      // use explicitly permitted fallback, but must never use network speech.
+      const localRequired = deviceOnly || installedOnly;
+      const installed = localRequired && (allowRoutineVoice || (installedOnly && !deviceOnly && allowDeviceFallback)) && installedVoice();
+      if (localRequired && !installed) return;
 
       const current = playback = {controller:new AbortController()};
       const receiptCurrent=()=>playback===current&&!current.controller.signal.aborted&&
@@ -458,7 +461,7 @@ window.RWLiveCoach = (() => {
       // readback remains a separate choice, and cached-only misses stay quiet.
       if(selectedReceipt){if(playback===current)stopPlayback();return;}
       const fallback = installed || (!deviceOnly && !selectedOnly && allowDeviceFallback && installedVoice());
-      if (message && (deviceOnly || fallback) && playback === current && dialog.isConnected && !document.hidden &&
+      if (message && fallback && playback === current && dialog.isConnected && !document.hidden &&
           !current.controller.signal.aborted && window.speechSynthesis && window.SpeechSynthesisUtterance) {
         const cue = window.RWPersonalities?.deviceCue(message, settings.style, intensity, window) || new window.SpeechSynthesisUtterance(message);
         if (fallback) { cue.voice = fallback; cue.lang = fallback.lang; }

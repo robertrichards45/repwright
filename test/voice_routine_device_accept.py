@@ -66,9 +66,19 @@ async def main():
             await expect(page.locator("#liveCoachStatus")).to_contain_text(want)
         await open_panel()
         await say("Where am I in my workout?", "You’re doing")
-        # Wait for the deliberately blocked default cloud playback to fall back.
+        # A failed cloud request must stay silent until fallback is explicitly enabled.
+        await expect(page.locator("#liveCoachTurn")).to_be_enabled()
+        assert len(speech)==1 and not text and not await page.evaluate("fixtureWords")
+        await page.locator("#liveCoachClose").click()
+        await page.goto(BASE+"/#settings/all")
+        fallback=page.locator("#deviceVoiceFallback")
+        await expect(fallback).not_to_be_checked()
+        await fallback.check()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.deviceVoiceFallback===true")
+        await open_panel()
+        await say("Where am I in my workout?", "You’re doing")
         await page.wait_for_function("()=>fixtureWords.length===1")
-        assert len(speech)==1 and len(text)==0
+        assert len(speech)==2 and len(text)==0
         await page.locator("#liveCoachClose").click()
         await page.goto(BASE+"/#settings/all")
         await option.check()
@@ -76,10 +86,10 @@ async def main():
         await open_panel()
         await say("Where am I in my workout?", "You’re doing")
         await page.wait_for_function("()=>fixtureWords.length===2")
-        assert len(speech)==1 and len(text)==0
+        assert len(speech)==2 and len(text)==0
         await say("Can you explain bench setup?", "Fixture general advice.")
         await page.wait_for_function("()=>fixtureWords.length===3")
-        assert len(speech)==2 and speech[-1]=="Fixture general advice."
+        assert len(speech)==3 and speech[-1]=="Fixture general advice."
         rendered=await page.evaluate("()=>fixtureWords")
         assert [entry["voice"] for entry in rendered]==["Installed test phone voice"]*3,rendered
         assert rendered[-1]["text"]=="Fixture general advice."

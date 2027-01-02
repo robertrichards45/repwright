@@ -20,7 +20,12 @@ async def main():
             equipment:['bb','db','bn','rk','bd'],limits:[],avoid:'',limitNotes:'',noBodyweight:false,daysPerWeek:2,sessionMin:45}});
         }""")
         await page.reload()
-        await page.wait_for_function("()=>{const d=document.querySelector('#rwBuildCustomize');if(d)d.open=true;return !!d}"); await page.locator(".builder-build [data-premium=buildRules]").first.click()
+        customize=page.locator("#rwBuildCustomize")
+        await expect(customize).to_be_visible()
+        if not await customize.evaluate("d=>d.open"):
+            await customize.locator(":scope > summary").click()
+        await expect(customize).to_have_js_property("open",True)
+        await customize.locator(".builder-build [data-premium=buildRules]").click()
         await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
         first=page.locator(".builder-preview .list > .li .builder-ex > span").first
         exercise=await first.evaluate("node=>node.firstChild.textContent.trim()")
