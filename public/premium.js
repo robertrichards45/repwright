@@ -1111,7 +1111,22 @@ window.RWPremium = (() => {
       };
       const fold = $("#rwBuildCustomize");
       // A details element rendered open fires its own toggle event; remember only real changes.
-      if (fold) { let shown = fold.open; fold.ontoggle = () => { if (fold.open !== shown) { shown = fold.open; rememberCustomize(fold.open); } }; }
+      if (fold) {
+        let shown = fold.open;
+        // A profile refresh can replace the form before the browser dispatches
+        // toggle. Keep the user's choice synchronously for the next render.
+        fold.querySelector("summary").onclick = event => {
+          event.preventDefault();
+          shown = fold.open = !fold.open;
+          rememberCustomize(shown);
+        };
+        fold.ontoggle = () => {
+          if (fold.isConnected && fold.open !== shown) {
+            shown = fold.open;
+            rememberCustomize(shown);
+          }
+        };
+      }
       const more = $("#rwBuildMoreAbout");
       if (more) { let shown = more.open; more.ontoggle = () => { if (more.open !== shown) { shown = more.open; moreAboutOpen = more.open; } }; }
       mountBuilderGymPresets();

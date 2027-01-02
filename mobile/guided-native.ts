@@ -25,6 +25,11 @@ let wakeNextAt = 0;
 let wakeMicReleasedAt = 0;
 let wakeLastTriggeredAt = 0;
 let wakeFailures = 0;
+let ignoreWakeUntil = 0;
+let cueGeneration = 0;
+function suppressWakeResult() {
+  return nativeAudioAvailable && (!!stopPlayer || audioBusy() || Date.now() < ignoreWakeUntil);
+}
 
 export function getNativeAudioState(): NativeAudioState {
   return audioState;
@@ -72,6 +77,7 @@ export async function listenForCoachWake(
     audioState === 'cue' ||
     audioState === 'listen' ||
     Date.now() < wakeNextAt ||
+    Date.now() < ignoreWakeUntil ||
     AppState.currentState !== 'active'
   ) {
     return;
@@ -151,8 +157,8 @@ export async function listenForCoachWake(
         const result = event?.results?.[0];
         if (!result || finished) return;
         // Coach's own voice or a timer tone isn't the person saying the wake phrase.
-        if (nativeAudioAvailable && audioBusy()) return;
         clearTimeout(interimWake);
+        if (suppressWakeResult()) return;
         const isFinal = event.isFinal === true;
         if (typeof parseCoachWake === 'function') {
           const match = parseCoachWake(name, result.transcript, result.confidence, isFinal, {
@@ -166,7 +172,9 @@ export async function listenForCoachWake(
           } else if (match.matched && match.isExact && result.confidence >= 0.85) {
             // Allow a short pause to settle, but cancel on any continuation.
             // Only a final transcript can supply command words.
+            const generation = cueGeneration;
             interimWake = setTimeout(() => {
+              if (generation !== cueGeneration || suppressWakeResult()) return;
               if (finished || AppState.currentState !== 'active') return;
               wakeFailures = 0;
               finish({ trailingCommand: null });
@@ -346,7 +354,7 @@ export async function playCoachSoundFile(path: string) {
   if (nativeAudioAvailable) {
     // The clip's promise settles when it ends, but the notification handler has three seconds to answer before iOS
     // plays its own copy on top. A clip that can't start says so at once; one still playing after a moment has started.
-    const played = playNativeClip(() => audioPlayFile(path, true), true).catch(() => false);
+    const played = playNativeClip(() => audioPlayFile(path, false), true).catch(() => false);
     return Promise.race([played, new Promise<boolean>(resolve => setTimeout(() => resolve(true), 700))]);
   }
   stopCoachWake();
@@ -391,7 +399,7 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
     return;
   }
   if (nativeAudioAvailable) {
-    await playNativeClip(() => audioPlay(base64, true), true);
+    await playNativeClip(() => audioPlay(base64, false), true);
     return;
   }
   stopCoachWake();
@@ -456,20 +464,24 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
 }
 
 // Native playback in the app's one audio session (owner report 2026-12-28: music still cutting out). No audio
-// session category change. While other music is lowered for Coach's voice, the wake microphone pauses (lowering and
-// restoring the music needs the session briefly to itself); tones play over everything without lowering it.
+// session category change. Mix speech at the user's music volume. The second flag still gates the wake
+// microphone during speech so Coach cannot trigger itself. Tones leave the mic alone.
 async function playNativeClip(play: () => Promise<boolean>, duck: boolean): Promise<boolean> {
   if (stopListening) return false;
-  if (duck) {
-    stopCoachWake();
-    wakeNextAt = Date.now() + 1800;
-  }
+  // Speech mixes in the existing session. Gate recognition results instead of
+  // aborting the microphone and restarting it after each spoken cue.
+  cueGeneration++;
   stopGuidedPlayback();
   const id = playbackId;
   let stopped = false;
   const cleanup = () => {
     if (stopPlayer === mine) stopPlayer = undefined;
-    if (audioState === 'cue') audioState = 'idle';
+    if (audioState === 'cue') audioState = wakeStop ? 'wake' : 'idle';
+    if (duck) {
+      // Both cancellation and normal completion must guard a new mic start.
+      wakeNextAt = Math.max(wakeNextAt, Date.now() + POST_SPEECH_WAKE_COOLDOWN_MS);
+      ignoreWakeUntil = wakeNextAt;
+    }
   };
   const mine = () => { stopped = true; void audioStop(); cleanup(); };
   stopPlayer = mine;
@@ -479,12 +491,11 @@ async function playNativeClip(play: () => Promise<boolean>, duck: boolean): Prom
     return ok && !stopped && id === playbackId;
   } finally {
     if (stopPlayer === mine) cleanup();
-    if (duck) wakeNextAt = Math.max(wakeNextAt, Date.now() + POST_SPEECH_WAKE_COOLDOWN_MS);
   }
 }
 
 export function playCoachClip(base64: string, duck = true) {
-  return playNativeClip(() => audioPlay(base64, duck), duck);
+  return playNativeClip(() => audioPlay(base64, false), duck);
 }
 
 export function playCoachTone(frequency: unknown, seconds: unknown, volume: unknown) {
@@ -494,5 +505,5 @@ export function playCoachTone(frequency: unknown, seconds: unknown, volume: unkn
 }
 
 export function speakCoachText(text: unknown, voice: unknown, rate: unknown, pitch: unknown, volume: unknown, duck = true) {
-  return playNativeClip(() => audioSpeak(text, voice, rate, pitch, volume, duck), duck);
+  return playNativeClip(() => audioSpeak(text, voice, rate, pitch, volume, false), duck);
 }

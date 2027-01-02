@@ -519,7 +519,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity,finishMusic,chosenWithReadback,exerciseOnly,cachedReceipt,cardioWarmup])=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine=(chosenWithoutDevice||chosenWithReadback||cachedReceipt)?'coral':'device';
-      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic||exerciseOnly,guideEachSetFeedback:effortMusic,
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,midWorkoutFeedback:!!(effortMusic||exerciseOnly),guideEffort:!!(effortMusic||exerciseOnly),guideEachSetFeedback:effortMusic,
         deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:exerciseOnly!=="selected",vibrate:workingRest});
       if(cachedReceipt) Object.assign(s.settings,{aiConsent:true,aiConsentProvider:"openai"});
       if(cardioWarmup)s.profile={...s.profile,equipment:[...new Set([...(s.profile?.equipment||[]),'bk'])],limits:[]};

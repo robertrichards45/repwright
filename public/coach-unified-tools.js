@@ -155,6 +155,7 @@
     coachAdultLanguage: B("Casual language"),
     readinessCheckIn: B("Readiness check-in"), automaticWorkoutReviews: B("Automatic workout reviews"),
     guidedWarmupOffer: B("Guided Coach offers a warm-up"), ownWorkoutWarmup: B("Warm-up ideas in own workouts"), guideCardio: B("Encourage me during cardio"),
+    midWorkoutFeedback: B("Ask for feedback during workouts"),
     guideEffort: B("Ask how each exercise felt"), guideEachSetFeedback: B("Ask how individual sets felt"),
     guideHeartRate: B("Ask for heart rate"), guideSpoken: B("Guided Coach speaks"), guideQuiet: B("Guided Coach quiet"),
     guideConfirmationMic: B("Listen for confirmations"), guideWakeSetCheckIn: B("Use Hey Coach for set check-ins"),
@@ -429,7 +430,7 @@
     {
       type: "function",
       name: "beyondrep_gym",
-      description: "List, switch, create, update, or delete saved gym environments, set available equipment for today's workout only, or record/remove an equipment weight limit (e.g. the leg press only goes up to 300 lb) so workouts fit it.",
+      description: "Manage gyms and load limits. set_today_equipment affects only this workout. For saved plans use beyondrep_plan_edit. Stop if the user declines more discussion.",
       parameters: {
         type: "object",
         properties: {

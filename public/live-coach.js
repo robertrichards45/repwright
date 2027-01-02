@@ -18,7 +18,7 @@ window.RWLiveCoach = (() => {
   const carried = {turns:[], at:0};
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, getReviewId, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach", responseTimeoutMs = 12000}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onUnifiedTool = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, allowRoutineVoice = allowDeviceFallback, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, getReviewId, feedback, lastSetFeedback, setCapture, onTranscript = null, traceEvent, onRealtimeTurn, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, trailingCommand = null, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach", responseTimeoutMs = 12000}) {
     const LIVE_RESPONSE_TIMEOUT_MS = Number.isFinite(responseTimeoutMs) && responseTimeoutMs > 0 ? responseTimeoutMs : 12000;
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
@@ -409,8 +409,11 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       const installedVoice = () => window.RWPersonalities?.pickDeviceVoice(
         (window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
-      const installed = installedOnly && allowDeviceFallback && installedVoice();
-      if (installedOnly && !installed) return;
+      // Routine commands require their own opt-in. A requested private note can
+      // use explicitly permitted fallback, but must never use network speech.
+      const localRequired = deviceOnly || installedOnly;
+      const installed = localRequired && (allowRoutineVoice || (installedOnly && !deviceOnly && allowDeviceFallback)) && installedVoice();
+      if (localRequired && !installed) return;
 
       const current = playback = {controller:new AbortController()};
       const receiptCurrent=()=>playback===current&&!current.controller.signal.aborted&&
@@ -458,7 +461,7 @@ window.RWLiveCoach = (() => {
       // readback remains a separate choice, and cached-only misses stay quiet.
       if(selectedReceipt){if(playback===current)stopPlayback();return;}
       const fallback = installed || (!deviceOnly && !selectedOnly && allowDeviceFallback && installedVoice());
-      if (message && (deviceOnly || fallback) && playback === current && dialog.isConnected && !document.hidden &&
+      if (message && fallback && playback === current && dialog.isConnected && !document.hidden &&
           !current.controller.signal.aborted && window.speechSynthesis && window.SpeechSynthesisUtterance) {
         const cue = window.RWPersonalities?.deviceCue(message, settings.style, intensity, window) || new window.SpeechSynthesisUtterance(message);
         if (fallback) { cue.voice = fallback; cue.lang = fallback.lang; }

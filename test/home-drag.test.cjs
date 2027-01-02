@@ -282,3 +282,34 @@ test("unified 2D Home drag lets any card (including steps and progress) move acr
 });
 
 
+
+test("hiding and restoring a card preserves the full cross-column drag order", () => {
+  const { S, api } = createHarness({ allOrder: ["progress", "workout", "coach", "steps"], hidden: [] });
+  const before = api.todayLayout().allOrder;
+  const start = src.indexOf('dlg.addEventListener("change"', src.indexOf("function openDashboardCustomizer"));
+  const end = src.indexOf('dlg.addEventListener("click"', start);
+  let change;
+  Function("S", "saveState", "render", "dlg", logic + "\n" + src.slice(start, end))(
+    S, async () => {}, () => {}, { addEventListener: (_, cb) => { change = cb; } }
+  );
+  for (const checked of [false, true]) {
+    change({ target: { dataset: { dashVis: "progress" }, checked } });
+    assert.equal(api.todayLayout().hidden.includes("progress"), !checked);
+    assert.deepEqual(api.todayLayout().allOrder, before);
+  }
+});
+
+test("late goal and reminder cards keep their positions before Workout and Coach", () => {
+  const { api } = createHarness({allOrder: ["goals", "workout", "reminders", "coach", "progress"]});
+  const start = src.indexOf("const splitCards = (cardMap");
+  const end = src.indexOf("if (imp && !SESS.length", start);
+  const split = Function("S", "layout", "esc", logic + "\nconst allLabels = {};\n" + src.slice(start, end) + ";return splitCards;")(
+    {settings:{}}, api.todayLayout(), String
+  );
+  const parts = split({
+    goals: '<div id="fitnessGoalToday"></div>', reminders: '<div id="workoutReminderHost"></div>',
+    workout: "<section>Workout</section>", coach: "<section>Coach</section>", progress: "<section>Progress</section>"
+  });
+  const cards = [...(parts.primary + parts.secondary).matchAll(/data-today-card="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(cards, ["goals", "workout", "reminders", "coach", "progress"]);
+});

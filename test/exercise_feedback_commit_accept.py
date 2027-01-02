@@ -45,7 +45,7 @@ async def repeat_and_acknowledge_working_set_feedback(browser, selected_unavaila
     await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
     await page.evaluate("""async unavailable=>{
       const s=window.__rw.state.S; s.voiceEngine=unavailable?'coral':'device';
-      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideEachSetFeedback:true,guideSpoken:true,
+      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:true,guideSpoken:true,
         guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
       const now=Date.now();
       const sets=Array.from({length:3},(_,i)=>({id:'set'+(i+1),t:'n',r:'8',w:'135',u:'lb',done:false}));
@@ -178,7 +178,7 @@ async def same_turn_selected_feedback_receipt(browser, result):
     await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
     await page.evaluate("""async final=>{
       const s=window.__rw.state.S;s.voiceEngine='coral';
-      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideEachSetFeedback:true,guideSpoken:true,
+      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,midWorkoutFeedback:true,guideEffort:true,guideEachSetFeedback:true,guideSpoken:true,
         guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false,
         aiConsent:true,aiConsentProvider:'openai'});
       const now=Date.now(), sets=Array.from({length:final?1:2},(_,i)=>({id:'set'+(i+1),t:'n',r:'8',w:'135',u:'lb',done:false}));
@@ -793,7 +793,7 @@ async def exercise_only_default(browser, technique=False):
     await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
     await page.evaluate("""async()=>{const s=window.__rw.state.S,now=Date.now();
       s.voiceEngine='device';
-      Object.assign(s.settings,{guideAutoStart:false,guideEffort:true,guideQuiet:false,guideSpoken:true,
+      Object.assign(s.settings,{guideAutoStart:false,midWorkoutFeedback:true,guideEffort:true,guideQuiet:false,guideSpoken:true,
         guideConfirmationMic:true,coachMicMuted:false,deviceRoutineReadback:true,deviceVoiceFallback:true,
         automaticWorkoutReviews:false,shareDiagnostics:false,sound:false});
       delete s.settings.guideEachSetFeedback;

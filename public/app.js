@@ -84,7 +84,7 @@ function defaultPrescriptionFor(x) {
 }
 
 /* ================= state ================= */
-const SETTINGS0 = {coachAutoApply:true, workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, restVoice:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {coachAutoApply:true, workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, restVoice:false, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const PREVIOUS_RELEASE=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -746,8 +746,8 @@ let restVoiceAt=0;
 function native(msg) {
   try {
     if(!window.ReactNativeWebView)return false;
-    // Every rest timer asks the iPhone app for Coach's spoken "rest is over" (Settings › Logger can turn it off).
-    if(msg.type==="restStart")msg={...msg,voice:S.settings.restVoice!==false,...(ownsForegroundRest()?{foregroundVoice:true}:{})};
+    // Only request a spoken rest alert when enabled in Settings › Logger.
+    if(msg.type==="restStart")msg={...msg,voice:phoneRestEnabled(),...(ownsForegroundRest()?{foregroundVoice:true}:{})};
     if(msg.type==="restStart"||msg.type==="restCancel")restVoiceAt=0;   // until the app answers for the new rest
     if(msg.type==="guidedListen")stopCompletedRecapSpeech();
     if(appLoaded&&["guidedListen","guidedCue"].includes(msg.type))stopCoachWakeBridge();
@@ -2107,14 +2107,14 @@ async function handleWatchCoachRequest(detail) {
   const workoutId = String(ACTIVE?.id || ""), reviewKey = workoutId ? String(watchSummary().live?.key || "") : "";
   const canAct = (expectedReview=null) =>
     chatScope !== "chat:locked" && coachChatKey() === chatScope && appLoaded && !document.hidden &&
-    Number.isFinite(detail.at) && Math.abs(Date.now() - detail.at) <= 20000 &&
+    Number.isFinite(detail.at) && Math.abs(Date.now() - detail.at) < 20000 &&
     !S.settings.coachMicMuted && !coachBusy && !coachChangeBusy && pendingCoachChange() === expectedReview &&
     !coachChangeQuestion && !coachToolQueue && !$("#sheet") && !nativeGuidedCaptureId &&
     String(ACTIVE?.id || "") === workoutId &&
     (workoutId ? detail.workoutId === workoutId && detail.key === reviewKey && String(watchSummary().live?.key || "") === reviewKey : !detail.workoutId);
   const current = () => canAct();
   const canRead = () => {
-    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) > 20000 ||
+    if (chatScope === "chat:locked" || coachChatKey() !== chatScope || !appLoaded || !Number.isFinite(detail.at) || Math.abs(Date.now() - detail.at) >= 20000 ||
         coachBusy || coachChangeBusy || pendingCoachChange() || coachChangeQuestion || coachToolQueue || $("#sheet")) return false;
     if (!detail.workoutId) return true;
     const live = watchSummary().live;
@@ -3464,7 +3464,7 @@ function openDashboardCustomizer() {
     if (!id) return;
     const cur = todayLayout();
     const hidden = e.target.checked ? cur.hidden.filter(x => x !== id) : [...new Set([...cur.hidden, id])];
-    S.settings.dashboardLayout = { order: cur.order, hidden, primaryOrder: cur.primaryOrder };
+    S.settings.dashboardLayout = { ...cur, hidden };
     void saveState();
     render();
   });
@@ -3607,7 +3607,8 @@ VIEWS.today = () => {
     let pCount = 0;
     for (const item of items) {
       const isEmptyHost = /^\s*<[a-z0-9-]+[^>]*>\s*<\/[a-z0-9-]+>\s*$/i.test(cardMap[item.id]);
-      if (!isEmptyHost && pCount < targetPrimary) { primary.push(item.html); pCount++; }
+      // Async placeholders belong in saved order, even before their data arrives.
+      if (pCount < targetPrimary) { primary.push(item.html); if (!isEmptyHost) pCount++; }
       else secondary.push(item.html);
     }
     return { primary: primary.join(""), secondary: secondary.join("") };
@@ -3685,7 +3686,7 @@ VIEWS.today.after=()=>{
     const goal=module.upcomingTodayGoal(state,ymd());
     if(!goal)return;
     const when=goal.days===0?"Today":goal.days===1?"Tomorrow":`${goal.days} days away`;
-    host.innerHTML=`<section class="fp-card stack" aria-label="Upcoming saved fitness test"><h3>Upcoming fitness test</h3><p>${esc(goal.label)} · ${esc(when)}</p><div><a class="btn sm" href="#fitnesstests/${esc(goal.fingerprint)}">Open saved fitness goal</a></div></section>`;
+    host.innerHTML=tagTodayCard("goals", `<section class="fp-card stack" aria-label="Upcoming saved fitness test"><h3>Upcoming fitness test</h3><p>${esc(goal.label)} · ${esc(when)}</p><div><a class="btn sm" href="#fitnesstests/${esc(goal.fingerprint)}">Open saved fitness goal</a></div></section>`, "data-goal-content", "Fitness goal");
   }).catch(()=>{});
 };
 
@@ -8731,9 +8732,17 @@ function drawRestCompletion() {
   if (status.textContent !== message) status.textContent = message;
   status.hidden = !message;
 }
+// Native notifications and foreground speech both use the installed OS voice.
+// A selected Coach voice uses the guided rest handoff or the normal timer signal.
+function phoneRestEnabled(){
+  const st=S.settings;
+  if(st.restVoice!==true||st.deviceVoiceFallback===false)return false;
+  return S.voiceEngine==="device"||(!S.voiceEngine&&!S.liveCoachVoice&&
+    !(st.aiConsent===true&&st.aiConsentProvider==="openai"));
+}
 function ownsForegroundRest(fallback=false){
   return (window.RW_NATIVE?.foregroundRest===true||fallback)&&window.RWNativeAudio?.active===true&&
-    typeof window.RWCoachAudioSession?.restBrief==="function"&&S.settings.restVoice!==false;
+    typeof window.RWCoachAudioSession?.restBrief==="function"&&phoneRestEnabled();
 }
 let restBriefHistory = [], restBriefWorkoutKey = "";
 function announceForegroundRest(source){
@@ -8804,7 +8813,7 @@ function restDone(inApp=true,natural=false,source=null) {
   }
   // The iPhone app said Coach's voice announces this rest's end (the rest notification plays it): no chime and no
   // second spoken cue on top of it; the vibration stays (owner request 2026-12-22).
-  const voiced=natural&&inApp&&restVoiceAt>0&&Math.abs(Date.now()-restVoiceAt)<4000&&S.settings.restVoice!==false;
+  const voiced=natural&&inApp&&restVoiceAt>0&&Math.abs(Date.now()-restVoiceAt)<4000&&phoneRestEnabled();
   if(voiced){
     restVoiceAt=0;
     const receipt=restCompletion={workout:ACTIVE,outcome:window.RWNativeAudio?.active?"scheduled":"voiced",controller:null};
@@ -17708,7 +17717,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${NATIVE()?tg("restVoice", "Coach says when rest is over (lowers your music, then brings it back)"):""}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${NATIVE()?tg("restVoice", "Speak rest alerts with the device voice (when no AI voice is selected)"):""}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   </section>
   ${open("reminders")}${workoutReminderSettings()}</section>
   ${open("music")}${premiumBridge.musicSourceSettingsMarkup()}</section>
@@ -17752,9 +17761,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <button class="btn sm" type="button" id="nativeWakeReconnect" ${showNativeWakeRepair()?"":"hidden"} ${nativeWakeRepairPending()||st.coachMicMuted||peerWakeMuted?"disabled":""}>Check iPhone wake connection</button>
   <p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
   ${!window.RW_NATIVE?.coachWake? `<label class="switch"><input type="checkbox" id="browserMusicPrioritySetting" ${browserMusicPriority()?"checked":""}> Prioritize music (pause automatic wake listening)</label><p class="small mute" style="margin:0">Keeps the browser wake microphone off, including after reopening BeyondRep. Your Hey Coach preference stays saved. Tap Talk to Coach when needed, or turn this option off to restore hands-free wake listening. iPhone browser microphone use can still interrupt other apps during an intentional conversation.</p>`:""}
-  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
+  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback === true ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
-  <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
+  <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideAutoStart === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Off by default. Turn this on to start guidance with each new workout. You can still start it manually for one workout.</p>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
   <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   </section>
@@ -18296,7 +18305,7 @@ async function restoreBackup(d, preferences, mealMerges=[]) {
   const localSettings = local.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
     aiPass:localSettings.aiPass, testerLabel:localSettings.testerLabel, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
-    autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
+    autoHeartRateSince:localSettings.autoHeartRateSince, midWorkoutFeedback:localSettings.midWorkoutFeedback, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
   const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
   const next = {...local, ...importedState, settings,
     customEx:[...new Map([...(d.state?.customEx || []), ...(local.customEx || [])].map(exercise => [exercise.id, exercise])).values()],
@@ -21601,7 +21610,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     refreshEmergencyPause:!previewOnly?refreshActiveCoachPause:null,
     explicitStartOnly:unavailable===liveCoachChecking,
     previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
-    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
+    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback===true, allowRoutineVoice:S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     wakeStart:!previewOnly && wakeStart,
     wakeShortcutAllowed:()=>window.RW_NATIVE?.guidedCoach===true&&window.RW_NATIVE?.platform==="ios"&&
@@ -27555,9 +27564,18 @@ async function coachExecuteUnifiedTool(name, rawArgs = {}) {
     // Read only: what's confirmed for the running workout. It used to fall through to switch and change the gym.
     if (c.action === "today_equipment") return { ok: true, saved: false, text: coachEquipmentReadback("workout", ACTIVE) };
     if (c.action === "set_today_equipment" && typeof coachGearToday === "function") {
+      const workout = ACTIVE;
+      const prior = window.__rwProposal;
       await coachGearToday(null, { gear: c.equipment });
+      if (workout) {
+        const proposal = window.__rwProposal;
+        if (ACTIVE !== workout || !proposal || proposal === prior || proposal.workout !== workout.id ||
+            !proposal.equipmentToday || !document.querySelector('#sheet [data-act="propAccept"]')) {
+          return { ok: false, saved: false, text: "I couldn’t verify the equipment preview. Check the current workout before retrying." };
+        }
+        return { ok: true, saved: false, pending: true, text: "Review the equipment changes for this workout only. Your saved plan stays unchanged." };
+      }
       render();
-      if (ACTIVE) return { ok: true, saved: false, pending: true, text: `Prepared today's workout adjustment for available equipment (${c.equipment.join(", ")}). Review before accepting.` };
       return reviewed(`Prepared today's equipment options (${c.equipment.join(", ")}).`);
     }
     if (["create", "update", "delete", "remove_equipment_limit"].includes(c.action)) {
@@ -32892,6 +32910,22 @@ function coachStepGoalWrite(value) {
 async function coachSettingsChange(c) {
   const U = RWCoachUnifiedTools, stored = await RWDB.get("kv", "state").catch(() => null);
   const changes = [...c.changes];
+  // The two feedback switches share a single explicit opt-in. Include related
+  // changes in the same reviewed write and Undo, including on legacy installs.
+  const requested = key => changes.find(x => x.key === key)?.value;
+  const exercise = requested("guideEffort"), sets = requested("guideEachSetFeedback");
+  const feedback = requested("midWorkoutFeedback");
+  if ((sets === true && exercise === false) ||
+      (feedback !== undefined && ((exercise !== undefined && feedback !== exercise) || (sets === true && !feedback)))) {
+    return {ok:false, saved:false, text:"Set questions require exercise feedback. Choose end only, each exercise, or each set. Nothing changed."};
+  }
+  if (exercise !== undefined || feedback !== undefined || sets === true) {
+    const enabled = exercise ?? feedback ?? true;
+    const add = (key,value) => { if (requested(key) === undefined) changes.push({key,value}); };
+    add("midWorkoutFeedback",enabled);
+    add("guideEffort",enabled);
+    if (!enabled || S.settings.midWorkoutFeedback !== true) add("guideEachSetFeedback",false);
+  }
   if (changes.some(x => x.key === "fastingOn" && x.value === true) && !fastingAllowed()) return {ok:false, saved:false, text:"The fasting timer isn't available for people under 18. Nothing changed."};
   const turningOn = key => changes.some(x => x.key === key && x.value === true);
   const hiddenTab = (changes.find(x => x.key === "tabs")?.value || []).find(key => !tabAvailable(key) && !turningOn(key === "fuel" ? "nutritionOn" : "bodyOn"));
@@ -34573,7 +34607,12 @@ async function coachNoOutdoorPick(q, asked, pick) {
 // planned workout starts with it offered, or a short Workout for today uses it. The program never changes.
 async function coachGearToday(q, {gear}) {
   const names = gear.filter(k => k !== "bw").map(k => RW.EQUIP[k]).join(", ") || "bodyweight";
-  if (ACTIVE) { await coachPost(q, `Here’s this workout using only ${names.toLowerCase()}. Review it; nothing changes until you accept.`); return showProposal(proposeEquip([], "custom", gear)); }
+  if (ACTIVE) {
+    const workout = ACTIVE;
+    await coachPost(q, `Here’s this workout using only ${names.toLowerCase()}. Review it; nothing changes until you accept.`);
+    if (ACTIVE !== workout) return;
+    return showProposal(proposeEquip([], "custom", gear));
+  }
   const p = prog(), nx = p && !S.pause ? nextPlanned(p) : null, planned = nx && nx.inDays === 0 ? nx : null;
   return coachAsk(q, planned ? `Got it, only ${names.toLowerCase()} today. I can start ${planned.day.name} and show you a version that uses only that, or make a short workout with it. Your program stays as planned.`
     : `Got it, only ${names.toLowerCase()} today. You have no planned workout left today, so I can make a short workout with it.`,
